@@ -63,11 +63,24 @@ kube-state-metrics 와 cadvisor 와 node_exporter 는 kube-prometheus-stack 번�
 
 4. GHCR pull secret 을 생성한다. namespace 는 netobs base 가 생성하지만 secret 을 먼저 두려면 namespace 를 선생성한다.
 
+   cluster 에 넣는 token 은 pull 전용으로 따로 발급한다. 이 secret 은 노드의 kubelet 이 읽으므로 hostPID 로 도는 agent 나 노드가 침해되면 유출될 수 있고, 그때 피해가 "비공개 이미지 읽기" 로 끝나게 하려는 것이다.
+
+   - 개인 계정의 token 을 넣지 않는다. pull 전용 계정을 만들어 이 프로젝트의 패키지 (`netobs-agent`, `gpuobs-agent`, `correlation-exporter`, `workload-injector`, `rca-summarizer`) 에만 Read 를 준다 (Package settings 의 Manage access). 다른 패키지나 저장소 권한은 주지 않는다
+   - token 은 classic PAT 에 scope `read:packages` 하나만 넣고 만료일을 둔다 (GHCR 은 fine-grained token 을 받지 않는다). `write:packages`, `delete:packages`, `repo` 는 넣지 않는다. 쓰기 권한이 있으면 유출 시 이미지를 덮어쓸 수 있고 cluster 는 그 이미지를 host 권한으로 실행한다
+   - `make image-push-*` 에 쓰는 push token (`write:packages`) 은 빌드하는 장비에만 두고 이 secret 에 넣지 않는다. cluster 노드에서 push 했다면 끝난 뒤 `docker logout ghcr.io` 로 노드의 자격 증명을 지운다
+   - secret 은 `ebpf-project` 에만 둔다. 부하 pod namespace (`ebpf-stress`) 에는 복제하지 않는다. 부하 pod 는 공개 이미지만 쓴다
+
+   token 을 명령줄 인자로 쓰면 shell history 와 프로세스 목록에 남으므로 파일에서 읽는다.
+
    ```sh
    kubectl --context <ctx> create namespace ebpf-project --dry-run=client -o yaml | kubectl --context <ctx> apply -f -
+   # token 을 한 줄로 담은 파일 (권한 600). 생성 후 지운다.
    kubectl --context <ctx> create secret docker-registry ghcr-creds -n ebpf-project \
-     --docker-server=ghcr.io --docker-username=<github-user> --docker-password=<PAT(read:packages)>
+     --docker-server=ghcr.io --docker-username=<pull-account> --docker-password="$(cat ./ghcr-pull-token)"
+   rm ./ghcr-pull-token
    ```
+
+   만료 전에 새 token 으로 같은 명령을 `--dry-run=client -o yaml | kubectl apply -f -` 형태로 다시 적용해 교체한다. token 이 만료되면 이미 떠 있는 pod 는 영향이 없고, 이미지가 없는 노드로 옮겨 가는 pod 가 `ImagePullBackOff` 가 된다.
 
 5. 일괄 배포를 실행한다. preflight 가 context 연결과 CRD 와 release 라벨 정합을 fail-fast 로 점검하고, 의존 순서 배포 후 rollout 과 Prometheus 채택까지 검증한다.
 
@@ -122,5 +135,5 @@ kubectl -n ebpf-project get prometheusrule
 
 - preflight 가 release 라벨 불일치로 실패하면 `helm ls -n <monitoring-ns>` 의 release 이름을 각 overlay `labels` 에 반영한다
 - 메트릭이 비는데 target 은 up 이면 recording rule 채택을 확인한다 (`/api/v1/rules` 에 `netobs-gpuobs.*` 그룹 존재 여부)
-- `ImagePullBackOff` 면 `ghcr-creds` secret 과 PAT 권한 (`read:packages`) 을 확인한다
+- `ImagePullBackOff` 면 `ghcr-creds` secret 과 token 의 scope (`read:packages`), 만료 여부, pull 계정의 패키지별 Read 권한을 확인한다
 - gpuobs pod 가 스케줄되지 않으면 GPU 노드 라벨 2종 (`accelerator=nvidia`, `observability.netobs/enabled=true`) 을 확인한다

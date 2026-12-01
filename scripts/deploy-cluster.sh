@@ -138,7 +138,7 @@ fi
 # 6) 점검 전용 (생성하지 않음): GHCR pull secret 과 GPU 노드 라벨. namespace 는 netobs 가
 #    생성하므로 최초 배포에서는 secret 부재가 정상 경고다.
 if ! KC get secret ghcr-creds -n ebpf-project >/dev/null 2>&1; then
-  warn "ebpf-project/ghcr-creds pull secret 이 없다. 이미지 pull 이 실패하면 온보딩 문서대로 생성하라"
+  warn "ebpf-project/ghcr-creds pull secret 이 없다. 이미지 pull 이 실패하면 온보딩 문서대로 생성하라 (pull 전용 계정의 read:packages token. 개인 token 과 push token 은 넣지 않는다)"
 fi
 # BSD wc 는 숫자 앞에 공백을 패딩하므로 tr 로 제거해 문자열 비교를 안정화한다.
 gpu_nodes="$(KC get nodes -l accelerator=nvidia,observability.netobs/enabled=true -o name 2>/dev/null | wc -l | tr -d '[:space:]')"
