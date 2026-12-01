@@ -135,9 +135,48 @@ func activeDeadlineSeconds(params Params) *int64 {
 	return &d
 }
 
+// 부하 pod 이미지다. 태그와 digest 를 함께 적어 태그가 다른 내용으로 다시 push 되거나 registry 가
+// 변조돼도 검증된 이미지만 받는다 (digest 가 있으면 kubelet 은 태그를 무시하고 digest 로 pull 하며,
+// 태그는 사람이 버전을 읽는 용도다). 버전을 올릴 때는 태그와 digest 를 같이 바꾼다. digest 는
+// `docker buildx imagetools inspect <image>:<tag>` 의 Digest 값이며 cuda 는 multi-arch index 의
+// digest 라 노드 아키텍처에 맞는 이미지가 선택된다.
+const (
+	stressImage = "polinux/stress:1.0.4@sha256:b6144f84f9c15dac80deb48d3a646b55c7043ab1d83ea0a697c09097aaad21aa"
+	iperf3Image = "mlabbe/iperf3:3.16-r0@sha256:9807ad9383fb6188c8d10df90f8c7abc27e4b99b7764448f66ff733d90402511"
+	cudaImage   = "nvidia/cuda:12.4.0-devel-ubuntu22.04@sha256:28326fefd36d43ecf82447e9ca1175db639b931e234019b2807f35a0d1551656"
+)
+
+// hardenPod 는 부하 pod 에 공통 최소 권한 설정을 적용한다. 부하 도구 (stress, iperf3, CUDA busy loop)
+// 는 API server 접근도 Linux capability 도 필요 없으므로 전부 뺀다.
+//
+//   - automountServiceAccountToken=false: 제3자 이미지 안에 namespace 의 ServiceAccount token 이
+//     들어가지 않는다. 이미지가 변조돼도 API server 에 인증할 수단이 없다.
+//   - capabilities drop ALL, allowPrivilegeEscalation=false: 컨테이너 탈출과 권한 상승에 쓰이는
+//     기본 capability (NET_RAW, SETUID 등) 와 setuid 바이너리 경로를 없앤다.
+//   - seccomp RuntimeDefault: 런타임 기본 syscall 필터를 명시해 kubelet 의 seccompDefault 설정에
+//     기대지 않는다.
+//
+// runAsNonRoot 는 두지 않는다. cuda 이미지가 root 로 /tmp 에 컴파일하는 흐름이 비루트에서 검증되지
+// 않았다. 그래서 부하 namespace 의 PSA 는 enforce baseline, warn restricted 다. createPod 가 유일한
+// 생성 지점이라 여기서 호출하면 모듈이 늘어도 설정이 빠지지 않는다.
+func hardenPod(pod *corev1.Pod) {
+	automount := false
+	pod.Spec.AutomountServiceAccountToken = &automount
+	for i := range pod.Spec.Containers {
+		escalation := false
+		pod.Spec.Containers[i].SecurityContext = &corev1.SecurityContext{
+			AllowPrivilegeEscalation: &escalation,
+			Capabilities:             &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}},
+			SeccompProfile:           &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault},
+		}
+	}
+}
+
 // createPod 는 K8s API 로 Pod 생성을 시도하고 이미 존재하면 NotFound / AlreadyExists 를 무시한다.
-// 부하 모듈은 Pod 생성 실패를 startError 로 분류해 cleanup 흐름으로 전이한다.
+// 부하 모듈은 Pod 생성 실패를 startError 로 분류해 cleanup 흐름으로 전이한다. 생성 직전에
+// hardenPod 로 최소 권한 설정을 강제한다.
 func createPod(ctx context.Context, client kubernetes.Interface, pod *corev1.Pod) error {
+	hardenPod(pod)
 	_, err := client.CoreV1().Pods(pod.Namespace).Create(ctx, pod, metav1.CreateOptions{})
 	if err == nil {
 		return nil

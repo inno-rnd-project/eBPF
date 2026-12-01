@@ -57,7 +57,7 @@ func (g *memoryGen) Start(ctx context.Context, params Params) error {
 			Containers: []corev1.Container{
 				{
 					Name:  "stress",
-					Image: "polinux/stress:1.0.4",
+					Image: stressImage,
 					Command: []string{"stress",
 						"--vm", "1",
 						"--vm-bytes", fmt.Sprintf("%d", bytes),
