@@ -47,7 +47,7 @@ func TestCPU_StartSpawnsPodWithExpectedSpec(t *testing.T) {
 	if pod.Spec.NodeName != "ebpf-worker1" {
 		t.Errorf("nodeName=%s want ebpf-worker1", pod.Spec.NodeName)
 	}
-	if pod.Spec.Containers[0].Image != "polinux/stress:1.0.4" {
+	if pod.Spec.Containers[0].Image != stressImage {
 		t.Errorf("image=%s", pod.Spec.Containers[0].Image)
 	}
 	cmd := pod.Spec.Containers[0].Command
@@ -474,5 +474,77 @@ func TestSpawnedPodsCarryOwnerReference(t *testing.T) {
 	}
 	if len(pods.Items) != 2 {
 		t.Fatalf("spawned=%d want 2", len(pods.Items))
+	}
+}
+
+// TestSpawnedPodsAreHardened는 네 부하 모듈이 만드는 모든 pod이 최소 권한 설정을 갖는지 고정한다.
+// ServiceAccount token을 마운트하지 않고, capability를 전부 버리고, 권한 상승을 막고, seccomp 기본
+// 프로필을 쓰며, 이미지는 digest로 고정돼야 한다. 부하 namespace의 PSA baseline이 거부하는 필드
+// (privileged, host namespace, hostPath)도 없어야 한다.
+func TestSpawnedPodsAreHardened(t *testing.T) {
+	for _, kind := range []Kind{KindCPU, KindMemory, KindNetwork, KindGPU} {
+		t.Run(string(kind), func(t *testing.T) {
+			client := fake.NewSimpleClientset()
+			g, err := New(kind, client)
+			if err != nil {
+				t.Fatalf("New: %v", err)
+			}
+			p := defaultParams()
+			switch kind {
+			case KindMemory:
+				p.Intensity = "64Mi"
+			case KindNetwork:
+				p.Intensity = "100M"
+			case KindGPU:
+				p.Intensity = "50"
+			}
+			if err := g.Start(context.Background(), p); err != nil {
+				t.Fatalf("Start: %v", err)
+			}
+			pods, err := client.CoreV1().Pods(p.SpawnNamespace).List(context.Background(), metav1.ListOptions{})
+			if err != nil {
+				t.Fatalf("list: %v", err)
+			}
+			if len(pods.Items) == 0 {
+				t.Fatal("부하 pod 이 생성되지 않음")
+			}
+			for _, pod := range pods.Items {
+				if pod.Spec.AutomountServiceAccountToken == nil || *pod.Spec.AutomountServiceAccountToken {
+					t.Errorf("%s: automountServiceAccountToken 이 false 가 아님", pod.Name)
+				}
+				if pod.Spec.HostPID || pod.Spec.HostNetwork || pod.Spec.HostIPC {
+					t.Errorf("%s: host namespace 사용", pod.Name)
+				}
+				for _, v := range pod.Spec.Volumes {
+					if v.HostPath != nil || v.Secret != nil {
+						t.Errorf("%s: volume %s 가 hostPath 또는 secret", pod.Name, v.Name)
+					}
+				}
+				for _, c := range pod.Spec.Containers {
+					sc := c.SecurityContext
+					if sc == nil {
+						t.Fatalf("%s/%s: securityContext 없음", pod.Name, c.Name)
+					}
+					if sc.Privileged != nil && *sc.Privileged {
+						t.Errorf("%s/%s: privileged", pod.Name, c.Name)
+					}
+					if sc.AllowPrivilegeEscalation == nil || *sc.AllowPrivilegeEscalation {
+						t.Errorf("%s/%s: allowPrivilegeEscalation 이 false 가 아님", pod.Name, c.Name)
+					}
+					if sc.Capabilities == nil || len(sc.Capabilities.Drop) != 1 || sc.Capabilities.Drop[0] != "ALL" || len(sc.Capabilities.Add) != 0 {
+						t.Errorf("%s/%s: capabilities=%+v want drop ALL, add 없음", pod.Name, c.Name, sc.Capabilities)
+					}
+					if sc.SeccompProfile == nil || sc.SeccompProfile.Type != corev1.SeccompProfileTypeRuntimeDefault {
+						t.Errorf("%s/%s: seccompProfile=%+v want RuntimeDefault", pod.Name, c.Name, sc.SeccompProfile)
+					}
+					if !strings.Contains(c.Image, "@sha256:") {
+						t.Errorf("%s/%s: image=%s 가 digest 로 고정되지 않음", pod.Name, c.Name, c.Image)
+					}
+					if c.Resources.Limits.Cpu().IsZero() || c.Resources.Limits.Memory().IsZero() {
+						t.Errorf("%s/%s: cpu / memory limits 없음 (부하 namespace 의 ResourceQuota 가 거부한다)", pod.Name, c.Name)
+					}
+				}
+			}
+		})
 	}
 }

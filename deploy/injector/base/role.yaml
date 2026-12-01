@@ -1,9 +1,8 @@
-# #420 pod 와 configmap 조작 권한을 namespace 한정 Role 로 분리한다. 부하 pod spawn / 삭제와
-# 동시 injection lock 은 허용 namespace 안에서만 일어나므로 cluster 전역 권한이 필요 없고,
-# 컨트롤러가 침해되거나 잘못된 대상이 지정돼도 파급이 본 목록 namespace 로 제한된다. 허용
-# namespace 를 늘리려면 본 Role / RoleBinding 쌍을 해당 namespace 이름으로 복제해 overlay 에
-# 추가하고, 컨트롤러 env INJECTOR_ALLOWED_TARGET_NAMESPACES 목록을 함께 갱신한다 (env 게이트가
-# 1차, RBAC 이 최후 방어선).
+# 컨트롤러 자신의 namespace (ebpf-project)에 남는 최소 권한이다. 이 namespace는 agent 2종 때문에
+# PSA enforce가 privileged이고 GHCR pull secret과 다른 컴포넌트의 설정 ConfigMap이 있다. 그래서
+# pods create / delete와 configmaps 조작을 여기에 두면 컨트롤러 침해가 특권 pod 생성, pull secret
+# 마운트, 설정 변조로 이어진다. 부하 pod 생성과 lock ConfigMap은 전용 namespace의 Role
+# (stress-role.yaml)로 옮기고 여기에는 읽기 전용 pod 조회와 leader election만 남긴다.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
@@ -13,15 +12,12 @@ metadata:
     app.kubernetes.io/name: workload-injector
     app.kubernetes.io/part-of: ebpf-project
 rules:
-  # target Pod 의 nodeName 조회 (get), 기동 sweep 과 cleanup 의 라벨 조회 (list/watch), 부하 pod
-  # spawn (create) 과 정리 (delete).
+  # 이 namespace의 pod를 부하 대상으로 지정했을 때 nodeName을 조회한다 (get). 대상 namespace를
+  # 늘리려면 같은 get 전용 Role / RoleBinding을 그 namespace에 두고 컨트롤러 env
+  # INJECTOR_ALLOWED_TARGET_NAMESPACES에 추가한다 (env 게이트가 1차, RBAC이 최후 방어선).
   - apiGroups: [""]
     resources: ["pods"]
-    verbs: ["get", "list", "watch", "create", "delete"]
-  # 동시 injection lock 의 ConfigMap annotation lease (safety.AcquireLock, LOCK_NAMESPACE).
-  - apiGroups: [""]
-    resources: ["configmaps"]
-    verbs: ["get", "create", "update", "delete"]
+    verbs: ["get"]
   # controller mode 의 leader election lease (CONTROLLER_LEADER_ELECTION_NAMESPACE).
   - apiGroups: ["coordination.k8s.io"]
     resources: ["leases"]

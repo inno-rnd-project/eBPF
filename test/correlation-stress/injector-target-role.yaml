@@ -1,0 +1,37 @@
+# workload-injector가 본 harness의 pod (victim 등)를 부하 대상으로 지정할 수 있게 하는 Role이다.
+# 컨트롤러는 대상 pod의 nodeName만 조회하므로 pods get 하나만 준다. 부하 pod은 ebpf-stress에
+# 생기고 이 namespace에는 아무것도 만들지 않는다. deploy/injector/overlays/dev가
+# INJECTOR_ALLOWED_TARGET_NAMESPACES에 correlation-stress를 넣으므로 본 Role이 없으면 대상 조회가
+# forbidden으로 실패한다.
+#
+# injector를 배포하지 않은 cluster에서는 subject ServiceAccount가 없을 뿐 무해하다 (RoleBinding은
+# 존재하지 않는 subject를 허용한다).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: workload-injector-target
+  namespace: correlation-stress
+  labels:
+    app.kubernetes.io/name: workload-injector
+    app.kubernetes.io/part-of: ebpf-project
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: workload-injector-target
+  namespace: correlation-stress
+  labels:
+    app.kubernetes.io/name: workload-injector
+    app.kubernetes.io/part-of: ebpf-project
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: workload-injector-target
+subjects:
+  - kind: ServiceAccount
+    name: workload-injector
+    namespace: ebpf-project

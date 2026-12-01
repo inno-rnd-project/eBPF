@@ -60,7 +60,7 @@ spec:
             # allow-list 다. flow 메트릭은 기본 off 이며 본 목록의 namespace 에서 출발하는 5-tuple flow
             # 만 emit 한다. cardinality 는 FlowGuard 의 LRU (NETOBS_FLOW_MAX_ACTIVE 기본 1024) 로 제한된다.
             - name: NETOBS_FLOW_ALLOW_NAMESPACES
-              value: "ebpf-project,correlation-stress,default"
+              value: "ebpf-project,ebpf-stress,correlation-stress,default"
           ports:
             - name: metrics
               containerPort: 9810

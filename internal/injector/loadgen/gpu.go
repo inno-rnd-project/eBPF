@@ -163,7 +163,7 @@ func (g *gpuGen) Start(ctx context.Context, params Params) error {
 			Containers: []corev1.Container{
 				{
 					Name:    "cuda-stress",
-					Image:   "nvidia/cuda:12.4.0-devel-ubuntu22.04",
+					Image:   cudaImage,
 					Command: []string{"sh", "-c", script},
 					Resources: corev1.ResourceRequirements{
 						Requests: corev1.ResourceList{

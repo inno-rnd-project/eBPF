@@ -74,7 +74,7 @@ func (g *networkGen) Start(ctx context.Context, params Params) error {
 			Containers: []corev1.Container{
 				{
 					Name:  "iperf3",
-					Image: "mlabbe/iperf3:3.16-r0",
+					Image: iperf3Image,
 					// #418 timeout wrapper 로 duration + 여유 뒤 스스로 종료한다. -1 (one-off)
 					// 은 첫 connection 종료 후 server process 가 즉시 죽어 client 의 nc -z probe
 					// 가 그 첫 connection 을 소비하는 문제로 제거됐는데 (#253 이전), timeout 방식
@@ -149,7 +149,7 @@ func (g *networkGen) Start(ctx context.Context, params Params) error {
 			Containers: []corev1.Container{
 				{
 					Name:  "iperf3",
-					Image: "mlabbe/iperf3:3.16-r0",
+					Image: iperf3Image,
 					Command: []string{"sh", "-c", fmt.Sprintf(
 						"until nc -z %s 5201 2>/dev/null; do sleep 1; done; iperf3 -c %s -t %d -b %s",
 						serverDNS, serverDNS, int(params.Duration.Seconds()), bandwidth,

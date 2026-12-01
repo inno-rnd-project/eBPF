@@ -147,3 +147,49 @@ func TestNamespaceRBACChecker_Runnable(t *testing.T) {
 		t.Errorf("취소된 ctx에서 review=%d error=%v want 0/0", len(seen), total("error"))
 	}
 }
+
+// TestNamespaceRBACChecker_TargetOnly는 생성 목록과 대상 목록을 나눈 배포를 검증한다. 대상 전용
+// namespace는 get 하나만 검사해 의도적으로 좁힌 Role(create와 delete 없음)이 거부로 잡히지 않고, 양쪽
+// 목록에 다 있는 namespace는 생성 쪽 verb로 한 번만 검사한다.
+func TestNamespaceRBACChecker_TargetOnly(t *testing.T) {
+	NamespaceRBACAllowed.Reset()
+	NamespaceRBACCheckTotal.Reset()
+	var seen []authorizationv1.ResourceAttributes
+	var logs []string
+	c := &NamespaceRBACChecker{
+		Namespaces:       []string{"stress"},
+		TargetNamespaces: []string{"stress", "victim", "norole"},
+		logf:             func(f string, a ...any) { logs = append(logs, fmt.Sprintf(f, a...)) },
+		Client: reviewClient(func(ns, verb string) (bool, error) {
+			switch ns {
+			case "stress":
+				return true, nil
+			case "victim": // 대상 전용 Role: get만 허용
+				return verb == "get", nil
+			}
+			return false, nil
+		}, &seen),
+	}
+	c.RunOnce(context.Background())
+
+	if len(seen) != 6 {
+		t.Fatalf("review=%d want 6 (stress 4 verb, victim과 norole은 get 1개씩): %+v", len(seen), seen)
+	}
+	for _, a := range seen {
+		if a.Namespace != "stress" && a.Verb != "get" {
+			t.Errorf("대상 전용 namespace %s에 verb=%s review를 보냄, want get만", a.Namespace, a.Verb)
+		}
+	}
+	if gauge("victim", "get") != 1 || gauge("norole", "get") != 0 {
+		t.Errorf("gauge victim/get=%v norole/get=%v want 1/0", gauge("victim", "get"), gauge("norole", "get"))
+	}
+	if n := testutil.CollectAndCount(NamespaceRBACAllowed); n != 6 {
+		t.Errorf("gauge 시리즈=%d want 6 (대상 전용 namespace에 create, delete, list 시리즈가 없어야 alert가 오발화하지 않는다)", n)
+	}
+	if total("allowed") != 5 || total("denied") != 1 {
+		t.Errorf("counter allowed=%v denied=%v want 5/1", total("allowed"), total("denied"))
+	}
+	if len(logs) != 2 || !strings.Contains(logs[0], "ns=norole denied verbs=get") || !strings.Contains(logs[0], "role=target") {
+		t.Errorf("로그=%q want norole의 target 거부 한 줄과 요약 한 줄", logs)
+	}
+}

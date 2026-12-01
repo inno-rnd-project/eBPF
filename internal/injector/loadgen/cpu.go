@@ -54,7 +54,7 @@ func (g *cpuGen) Start(ctx context.Context, params Params) error {
 			Containers: []corev1.Container{
 				{
 					Name:  "stress",
-					Image: "polinux/stress:1.0.4",
+					Image: stressImage,
 					Command: []string{"stress",
 						"--cpu", fmt.Sprintf("%d", workers),
 						"--timeout", fmt.Sprintf("%ds", int(params.Duration.Seconds())),

@@ -4,9 +4,11 @@ kind: Namespace
 # privileged 를 유지한다. agent 2종이 hostPID: true 를 요구하는데 이는 baseline 위반이라 enforce 를
 # baseline 으로 내리면 agent pod 자체가 admission 에서 거부된다. enforce 하향은 agent 를 별도
 # namespace 로 분리하거나 API server 의 PSA exemption 을 두는 선행 작업이 필요해 후속으로 분리한다.
-# warn/audit 단계에서 correlation-exporter 와 workload-injector 가 생성하는 부하 pod 의 위반이
-# 이벤트와 kubectl 경고로 드러나므로, 그 목록을 근거로 baseline 준수 스펙으로 좁힌 뒤 enforce 를
-# 내린다.
+#
+# enforce가 privileged인 동안 이 namespace에 pod를 만들 수 있는 주체는 곧 노드 권한을 가진다.
+# 그래서 workload-injector의 부하 pod 생성 권한은 이 namespace에 두지 않고 enforce baseline인
+# 전용 namespace로 옮겼다 (deploy/injector/base/stress-namespace.yaml). 이 namespace에 pods create를
+# 주는 Role을 추가하지 않는다. test/security/injector-isolation/verify.sh가 이를 검사한다.
 #
 # 한계: agent 2종이 매 배포마다 baseline 위반 경고를 남겨 그 경고가 일상이 되면 새로 들어온 위반
 # 워크로드의 경고가 묻힐 수 있다. 후속의 enforce 하향 작업에서 agent 를 별도 namespace 로 분리하거나

@@ -8,7 +8,11 @@ resources:
   - ../../base
   - role-default.yaml
 
-# #420 dev 는 default namespace 도 부하 대상으로 허용한다 (role-default.yaml 의 RBAC 과 정합).
+# dev는 default와 correlation-stress의 pod도 부하 대상으로 허용한다. 대상 namespace마다 pods
+# get Role이 있어야 한다 (default는 role-default.yaml, correlation-stress는 그 namespace를 만드는
+# test/correlation-stress/ 의 injector-target-role.yaml). harness를 적용하지 않은 cluster에서는
+# correlation-stress가 없어 LoadScenarioNamespaceRBACMissing이 발화하므로, 쓰지 않는 cluster는
+# 아래 두 목록에서 correlation-stress를 뺀다. 부하 pod 생성 위치는 base의 ebpf-stress 그대로다.
 # strategic merge 라 env 는 name 키 기준으로 병합된다.
 patches:
   - patch: |-
@@ -24,7 +28,17 @@ patches:
               - name: controller
                 env:
                   - name: INJECTOR_ALLOWED_TARGET_NAMESPACES
-                    value: "ebpf-project,default"
+                    value: "ebpf-project,correlation-stress,default"
+  # one-shot Job (test/injector-examples, test/perf)은 envFrom으로 이 ConfigMap을 읽는다. 컨트롤러와
+  # 같은 대상 목록을 줘 두 실행 경로의 게이트가 어긋나지 않게 한다.
+  - patch: |-
+      apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: workload-injector
+        namespace: ebpf-project
+      data:
+        INJECTOR_ALLOWED_TARGET_NAMESPACES: "ebpf-project,correlation-stress,default"
 
 # 컨트롤러 이미지는 ghcr 레지스트리에서 받는다. 종전 로컬 전용 태그(workload-injector:x.y.z)는
 # 빌드한 노드의 docker에만 존재해, 그 노드가 DiskPressure로 파드를 축출하고 kubelet 이미지 GC가
@@ -33,7 +47,7 @@ patches:
 images:
   - name: workload-injector
     newName: ghcr.io/inno-rnd-project/workload-injector
-    newTag: "3.4.9"
+    newTag: "3.5.1"
 # base 가 Job 매니페스트를 두지 않으므로 dev overlay 도 patch-job 을 두지 않는다. 운영자는
 # test/injector-examples/{cpu,network,gpu}.yaml 을 직접 edit (TARGET_POD / INTENSITY / DURATION) 후
 # kubectl apply -f 로 단일 injection 을 실행한다. dev 의 imagePullPolicy: Never 는 example yaml 의

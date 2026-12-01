@@ -15,7 +15,7 @@ apiVersion: injector.netobs.io/v1alpha1
 kind: LoadScenario
 metadata:
   name: example-score-trigger
-  namespace: ebpf-project
+  namespace: ebpf-stress
 spec:
   # scoreTrigger 가 설정 되면 schedule 은 score 평가 poll 주기 로 해석 된다 (여기선 2 분 마다 평가).
   schedule: "@every 2m"

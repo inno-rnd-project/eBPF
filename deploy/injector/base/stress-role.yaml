@@ -1,0 +1,41 @@
+# 부하 pod 생성 namespace (ebpf-stress)의 Role. pods create / delete와 동시 실행 lock ConfigMap
+# 조작을 이 namespace에만 부여한다. 생성 namespace를 늘리려면 stress-namespace.yaml과 같은 조건
+# (PSA enforce baseline 이상, secret 없음, quota)의 namespace를 만들어 본 Role / RoleBinding 쌍을
+# 복제하고 컨트롤러 env INJECTOR_ALLOWED_SPAWN_NAMESPACES에 추가한다. secret이나 특권 워크로드가
+# 있는 namespace에는 이 Role을 복제하지 않는다.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: workload-injector
+  namespace: ebpf-stress
+  labels:
+    app.kubernetes.io/name: workload-injector
+    app.kubernetes.io/part-of: ebpf-project
+rules:
+  # 부하 pod spawn (create)과 정리 (delete), 기동 sweep과 cleanup의 라벨 조회 (list / watch),
+  # 생성 결과 확인 (get).
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list", "watch", "create", "delete"]
+  # 동시 injection lock의 ConfigMap annotation lease (safety.AcquireLock, LOCK_NAMESPACE). 이
+  # namespace에는 다른 컴포넌트의 설정 ConfigMap이 없어 lock 외의 대상이 없다.
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    verbs: ["get", "create", "update", "delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: workload-injector
+  namespace: ebpf-stress
+  labels:
+    app.kubernetes.io/name: workload-injector
+    app.kubernetes.io/part-of: ebpf-project
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: workload-injector
+subjects:
+  - kind: ServiceAccount
+    name: workload-injector
+    namespace: ebpf-project

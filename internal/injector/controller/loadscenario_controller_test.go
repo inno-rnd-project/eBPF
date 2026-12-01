@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -10,6 +11,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	k8sfake "k8s.io/client-go/kubernetes/fake"
 	k8stesting "k8s.io/client-go/testing"
@@ -465,5 +467,107 @@ func TestReconcile_RetriesTargetAfterPreStartFailure(t *testing.T) {
 	}
 	if got.Status.RunState != injectorv1alpha1.RunStateRunning {
 		t.Errorf("runState=%q, want Running", got.Status.RunState)
+	}
+}
+
+// TestReconcile_SpawnNamespaceSplit은 생성 목록과 대상 목록을 나눈 배포의 게이트를 단정한다. CR이
+// 대상 전용 namespace에 있으면 spawn 거부로 pod이 생기지 않고, 생성 전용 namespace의 CR은 다른
+// namespace의 대상을 지정해도 통과해 stress pod과 lock이 생성 namespace 쪽에만 생긴다.
+func TestReconcile_SpawnNamespaceSplit(t *testing.T) {
+	split := func(r *LoadScenarioReconciler) {
+		r.AllowedNamespaces = []string{"ebpf-project"}
+		r.AllowedSpawnNamespaces = []string{"ebpf-stress"}
+		r.LockNamespace = "ebpf-stress"
+	}
+	stressPods := func(r *LoadScenarioReconciler, ns string) int {
+		pods, _ := r.K8sClient.CoreV1().Pods(ns).List(context.Background(), metav1.ListOptions{LabelSelector: "app.kubernetes.io/component=stress"})
+		return len(pods.Items)
+	}
+
+	t.Run("대상 전용 namespace 의 CR 은 spawn 거부", func(t *testing.T) {
+		ls := scoreTriggerScenario()
+		ls.Spec.ScoreTrigger = nil
+		r, crClient := newScoreReconciler(ls, nil, time.Now())
+		split(r)
+
+		reconcileOnce(t, r, ls)
+
+		got := getScenario(t, crClient, ls)
+		var msg string
+		for _, c := range got.Status.Conditions {
+			if c.Type == "Ready" && c.Reason == "NamespaceDenied" {
+				msg = c.Message
+			}
+		}
+		if !strings.HasPrefix(msg, "spawn: ") {
+			t.Errorf("NamespaceDenied message=%q want spawn 거부: %+v", msg, got.Status.Conditions)
+		}
+		if n := stressPods(r, "ebpf-project") + stressPods(r, "ebpf-stress"); n != 0 {
+			t.Errorf("거부된 run 이 stress pod %d개 생성", n)
+		}
+	})
+
+	t.Run("생성 전용 namespace 의 CR 은 다른 namespace 대상을 허용", func(t *testing.T) {
+		ls := scoreTriggerScenario()
+		ls.Spec.ScoreTrigger = nil
+		ls.Namespace = "ebpf-stress"
+		r, crClient := newScoreReconciler(ls, nil, time.Now())
+		split(r)
+
+		reconcileOnce(t, r, ls)
+
+		got := getScenario(t, crClient, ls)
+		for _, c := range got.Status.Conditions {
+			if c.Reason == "NamespaceDenied" {
+				t.Fatalf("게이트가 거부함: %s", c.Message)
+			}
+		}
+		if got.Status.RunState != injectorv1alpha1.RunStateRunning {
+			t.Fatalf("runState=%q want Running: %+v", got.Status.RunState, got.Status.Conditions)
+		}
+		if stressPods(r, "ebpf-stress") != 1 || stressPods(r, "ebpf-project") != 0 {
+			t.Errorf("stress pod ebpf-stress=%d ebpf-project=%d want 1/0", stressPods(r, "ebpf-stress"), stressPods(r, "ebpf-project"))
+		}
+		lock := safety.LockName(ls.Spec.TargetRef.Namespace, ls.Spec.TargetRef.Name)
+		if _, err := r.K8sClient.CoreV1().ConfigMaps("ebpf-stress").Get(context.Background(), lock, metav1.GetOptions{}); err != nil {
+			t.Errorf("lock ConfigMap 이 ebpf-stress 에 없음: %v", err)
+		}
+		if _, err := r.K8sClient.CoreV1().ConfigMaps("ebpf-project").Get(context.Background(), lock, metav1.GetOptions{}); err == nil {
+			t.Error("lock ConfigMap 이 컨트롤러 namespace (ebpf-project) 에 생김")
+		}
+	})
+}
+
+// TestReconcile_DeletionInDeniedNamespace는 생성 허용 목록 밖 namespace의 CR 삭제가 멈추지 않는지
+// 고정한다. 그 namespace에는 pods list 권한이 없어 (RBAC forbidden) 정리를 시도하면 finalizer가
+// 풀리지 않고 CR이 Terminating에 남는다. 게이트가 run을 막아 정리할 pod이 없으므로 정리 없이
+// finalizer를 풀어야 한다.
+func TestReconcile_DeletionInDeniedNamespace(t *testing.T) {
+	ls := scoreTriggerScenario()
+	ls.Spec.ScoreTrigger = nil
+	now := metav1.NewTime(time.Now())
+	ls.DeletionTimestamp = &now
+	r, crClient := newScoreReconciler(ls, nil, time.Now())
+	r.AllowedNamespaces = []string{"ebpf-project"}
+	r.AllowedSpawnNamespaces = []string{"ebpf-stress"}
+	r.LockNamespace = "ebpf-stress"
+	listed := 0
+	r.K8sClient.(*k8sfake.Clientset).PrependReactor("list", "pods", func(k8stesting.Action) (bool, runtime.Object, error) {
+		listed++
+		return true, nil, apierrors.NewForbidden(schema.GroupResource{Resource: "pods"}, "", errors.New("no list in controller namespace"))
+	})
+
+	reconcileOnce(t, r, ls)
+
+	if listed != 0 {
+		t.Errorf("거부 namespace 에 pods list 를 %d회 시도", listed)
+	}
+	var got injectorv1alpha1.LoadScenario
+	err := crClient.Get(context.Background(), types.NamespacedName{Namespace: ls.Namespace, Name: ls.Name}, &got)
+	if err == nil && len(got.Finalizers) != 0 {
+		t.Errorf("finalizer 가 남아 CR 이 Terminating 에 멈춘다: %v", got.Finalizers)
+	}
+	if err != nil && !apierrors.IsNotFound(err) {
+		t.Fatalf("get: %v", err)
 	}
 }

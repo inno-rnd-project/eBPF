@@ -6,7 +6,10 @@
 # 본 스크립트 는 dev cluster 전용 이며 prod 에서 실행 하지 않는다.
 set -euo pipefail
 
-NAMESPACE="${LS_NAMESPACE:-ebpf-project}"
+# LoadScenario CR은 부하 pod 생성 namespace (ebpf-stress)에 둔다. 컨트롤러 Deployment는 ebpf-project에
+# 있어 rollout 확인은 CONTROLLER_NAMESPACE로 따로 본다.
+NAMESPACE="${LS_NAMESPACE:-ebpf-stress}"
+CONTROLLER_NAMESPACE="${LS_CONTROLLER_NAMESPACE:-ebpf-project}"
 TARGET_NS="${LS_TARGET_NAMESPACE:-correlation-stress}"
 TARGET_POD="${LS_TARGET_POD:-victim}"
 LS_NAME="${LS_NAME:-verify-cpu-smoke}"
@@ -29,9 +32,9 @@ fi
 echo "[setup] CRD 등록 확인"
 
 echo "[setup] 2차 가드 controller Deployment Ready 확인"
-if ! kubectl rollout status -n "${NAMESPACE}" deployment/workload-injector-controller --timeout="${ROLLOUT_TIMEOUT}" 2>&1 | tail -3; then
+if ! kubectl rollout status -n "${CONTROLLER_NAMESPACE}" deployment/workload-injector-controller --timeout="${ROLLOUT_TIMEOUT}" 2>&1 | tail -3; then
   echo "[fatal] controller Deployment rollout 이 ${ROLLOUT_TIMEOUT} 안에 ready 가 되지 않았다"
-  kubectl get pod -n "${NAMESPACE}" -l app.kubernetes.io/component=controller -o wide
+  kubectl get pod -n "${CONTROLLER_NAMESPACE}" -l app.kubernetes.io/component=controller -o wide
   exit 1
 fi
 echo "[setup] controller Deployment Ready"

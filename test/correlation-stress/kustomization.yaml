@@ -9,3 +9,5 @@ resources:
   - client.yaml
   - suspect-sync.yaml
   - suspect-async.yaml
+  # workload-injector가 본 namespace의 pod를 부하 대상으로 조회할 수 있게 하는 get 전용 Role.
+  - injector-target-role.yaml

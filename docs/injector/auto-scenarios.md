@@ -60,14 +60,56 @@ prod cluster 자동 부하 인가 를 차단 하기 위해 2 layer 가드 가 �
 
 ## 허용 namespace 추가와 RBAC 검사
 
-controller는 `INJECTOR_ALLOWED_TARGET_NAMESPACES`(comma 구분, 기본 `ebpf-project`, dev overlay는 `ebpf-project,default`)에 있는 namespace에서만 부하 pod를 만들고 대상으로 삼는다. 목록 밖의 namespace는 게이트가 거부하고 `loadscenario_namespace_denied_total{scope}`와 CR의 `Ready` condition(`False`, reason `NamespaceDenied`)으로 알린다.
+controller가 손대는 namespace는 역할이 둘로 나뉘고 허용 목록도 따로 둔다.
 
-RBAC는 namespace마다 Role로 준다. 그래서 namespace를 추가할 때는 두 가지를 함께 해야 한다.
+| 역할 | env | 기본값 | 필요한 pods 권한 |
+|---|---|---|---|
+| 생성 namespace (LoadScenario CR을 두는 곳. 부하 pod와 lock ConfigMap이 생긴다) | `INJECTOR_ALLOWED_SPAWN_NAMESPACES` | `ebpf-stress` | create, delete, get, list, watch |
+| 대상 namespace (`spec.targetRef.namespace`. 부하를 받을 pod가 있는 곳) | `INJECTOR_ALLOWED_TARGET_NAMESPACES` | `ebpf-project` (dev overlay는 `ebpf-project,correlation-stress,default`) | get |
 
-- `deploy/injector/base/role.yaml`의 Role과 RoleBinding 쌍을 새 namespace용으로 추가 (dev의 `default`는 `deploy/injector/overlays/dev/role-default.yaml`이 예시)
-- `INJECTOR_ALLOWED_TARGET_NAMESPACES`에 namespace 추가 후 controller 재배포
+목록 밖의 namespace는 게이트가 거부하고 `loadscenario_namespace_denied_total{scope}`(`spawn` 또는 `target`)와 CR의 `Ready` condition(`False`, reason `NamespaceDenied`)으로 알린다. `INJECTOR_ALLOWED_SPAWN_NAMESPACES`를 비우면 대상 목록이 생성 목록으로도 쓰여 두 목록을 나누기 전과 같이 동작하지만, 그러려면 대상 namespace마다 pods create와 delete를 줘야 하므로 배포 매니페스트는 항상 둘을 나눠 둔다.
 
-env만 고치고 Role을 빠뜨리면 게이트는 통과하고 pod 생성 시점에야 forbidden으로 실패한다. controller는 이 불일치를 run 전에 드러내려고, 허용 namespace마다 자기 ServiceAccount의 `pods` 권한(create, delete, get, list)을 SelfSubjectAccessReview로 기동 시와 10분마다 확인한다.
+### 왜 나누는가
+
+부하 pod 생성 권한은 "그 namespace에 임의 pod를 만들 수 있다"는 뜻이라, controller ServiceAccount가 침해되면 그 namespace의 조건이 곧 피해 범위다. `ebpf-project`는 agent 2종의 hostPID 때문에 Pod Security Admission의 enforce가 privileged이고 GHCR pull secret과 다른 컴포넌트의 설정 ConfigMap이 있다. 여기에 생성 권한을 두면 control-plane 노드를 지정한 privileged pod 생성, pull secret을 마운트한 pod 생성, 설정 변조가 모두 가능하다. 그래서 생성 권한은 다음 조건을 갖춘 전용 namespace `ebpf-stress`에만 준다.
+
+- PSA enforce baseline (privileged, hostPath, host namespace 거부)
+- secret 없음. pull secret을 이 namespace에 복제하지 않는다. 부하 pod는 공개 이미지만 쓴다
+- ResourceQuota로 pod 수와 cpu, memory, gpu 총량 제한
+- NetworkPolicy로 namespace 내부와 DNS만 통신
+
+`ebpf-project`에 남는 controller 권한은 pods get, leader election lease, event뿐이다. 이 격리는 `test/security/injector-isolation/verify.sh`로 확인한다.
+
+### LoadScenario를 두는 위치
+
+LoadScenario CR은 생성 namespace(`ebpf-stress`)에 만든다. 부하 pod가 CR의 namespace에 생기기 때문이다. 대상 pod는 다른 namespace에 있어도 된다.
+
+```yaml
+metadata:
+  name: example
+  namespace: ebpf-stress        # 생성 namespace
+spec:
+  targetRef:
+    namespace: correlation-stress   # 대상 namespace
+    name: victim
+```
+
+`ebpf-project`에 만든 CR은 `NamespaceDenied`(message가 `spawn:`으로 시작)로 멈춘다. 옮기려면 `metadata.namespace`만 `ebpf-stress`로 바꿔 다시 적용하고 옛 CR을 지운다.
+
+부하 pod는 controller와 namespace가 달라 ownerReference로 묶이지 않는다. controller가 사라졌을 때의 회수는 pod의 `activeDeadlineSeconds`(duration + 120초)와 controller 기동 시의 orphan sweep이 맡는다.
+
+### 대상 namespace 추가
+
+- 그 namespace에 pods get 전용 Role과 RoleBinding 추가. dev의 `default`는 `deploy/injector/overlays/dev/role-default.yaml`, `correlation-stress`는 `test/correlation-stress/injector-target-role.yaml`이 예시다
+- `INJECTOR_ALLOWED_TARGET_NAMESPACES`에 namespace 추가 후 controller 재배포. one-shot Job도 쓰면 ConfigMap `workload-injector`의 같은 키도 맞춘다
+
+### 생성 namespace 추가
+
+기본 `ebpf-stress` 하나로 충분하고 늘릴 일은 드물다. 늘린다면 위 네 조건(PSA baseline 이상, secret 없음, quota, NetworkPolicy)을 갖춘 namespace를 새로 만들고 `deploy/injector/base/stress-*.yaml` 묶음을 그 이름으로 복제한 뒤 `INJECTOR_ALLOWED_SPAWN_NAMESPACES`에 추가한다. network 부하를 쓰려면 headless Service `workload-injector`(`deploy/injector/base/service.yaml`)도 같은 namespace에 있어야 한다. secret이나 특권 워크로드가 있는 기존 namespace를 생성 namespace로 지정하지 않는다.
+
+### RBAC 검사
+
+env만 고치고 Role을 빠뜨리면 게이트는 통과하고 pod 생성이나 대상 조회 시점에야 forbidden으로 실패한다. controller는 이 불일치를 run 전에 드러내려고, 자기 ServiceAccount의 `pods` 권한을 SelfSubjectAccessReview로 기동 시와 10분마다 확인한다. 생성 namespace는 create, delete, get, list를, 대상 전용 namespace는 get만 검사한다. 대상 전용 namespace에 create와 delete가 없는 것은 의도한 상태라 검사하지 않는다.
 
 | 신호 | 의미 |
 |---|---|
@@ -102,7 +144,7 @@ apiVersion: injector.netobs.io/v1alpha1
 kind: LoadScenario
 metadata:
   name: dev-cpu-smoke
-  namespace: ebpf-project
+  namespace: ebpf-stress
 spec:
   schedule: "@every 1m"
   kind: cpu
@@ -170,10 +212,10 @@ spec:
 
 ### LoadScenarioNamespaceRBACMissing
 
-허용 namespace에 controller ServiceAccount의 `pods` 권한이 15분째 없으면 발화한다(warning). 이 namespace에서 생성하거나 대상으로 삼는 run은 forbidden으로 실패한다.
+허용 namespace에 controller ServiceAccount의 `pods` 권한이 15분째 없으면 발화한다(warning). 생성 namespace는 create, delete, get, list 중 하나라도, 대상 전용 namespace는 get이 없을 때다. 이 namespace에서 생성하거나 대상으로 삼는 run은 forbidden으로 실패한다.
 
 - 빠진 권한 확인: `loadscenario_namespace_rbac_allowed == 0`의 `allowed_namespace`와 `verb` 라벨, 또는 `kubectl logs -n ebpf-project deployment/workload-injector-controller | grep 'rbac check'`
-- 직접 확인: `kubectl auth can-i create pods -n <namespace> --as=system:serviceaccount:ebpf-project:workload-injector`
+- 직접 확인: `kubectl auth can-i <verb> pods -n <namespace> --as=system:serviceaccount:ebpf-project:workload-injector`
 - namespace를 쓸 계획이면 위 "허용 namespace 추가와 RBAC 검사" 절차대로 Role과 RoleBinding 추가. 재시작 없이 다음 검사(최대 10분)에서 해소된다
-- 쓸 계획이 없거나 오타면 `INJECTOR_ALLOWED_TARGET_NAMESPACES`에서 제거
+- 쓸 계획이 없거나 오타면 `INJECTOR_ALLOWED_TARGET_NAMESPACES`(생성 namespace면 `INJECTOR_ALLOWED_SPAWN_NAMESPACES`)에서 제거. dev overlay는 `correlation-stress`를 대상 목록에 넣으므로 `test/correlation-stress/` harness를 적용하지 않은 cluster에서는 이 alert가 발화한다. 그 cluster는 overlay의 두 patch에서 `correlation-stress`를 뺀다
 - `loadscenario_namespace_rbac_check_total{result="error"}`만 늘면 권한 문제가 아니라 review 호출 실패다. API server 도달성과 controller 로그의 `review failed` 줄을 확인한다

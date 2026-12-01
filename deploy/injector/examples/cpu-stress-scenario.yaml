@@ -14,7 +14,7 @@ apiVersion: injector.netobs.io/v1alpha1
 kind: LoadScenario
 metadata:
   name: example-cpu-stress
-  namespace: ebpf-project
+  namespace: ebpf-stress
 spec:
   schedule: "@every 10m"
   kind: cpu

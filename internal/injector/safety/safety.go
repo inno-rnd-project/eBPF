@@ -28,6 +28,19 @@ const DurationLimit = 30 * time.Minute
 // 역전을 막는다). 부하 대상 (targetRef.namespace) 과 부하 pod 생성 위치 (CR namespace) 양쪽에
 // 같은 목록이 적용된다.
 func CheckNamespaceAllowed(allowed []string, namespace string) error {
+	return checkNamespaceIn(allowed, namespace, "INJECTOR_ALLOWED_TARGET_NAMESPACES")
+}
+
+// CheckSpawnNamespaceAllowed는 부하 pod 생성 위치 (CR namespace, one-shot 경로의 SPAWN_NAMESPACE)
+// 전용 게이트다. 생성 목록을 대상 목록과 분리하면 pods create / delete 권한을 secret과 특권
+// 워크로드가 없는 전용 namespace에만 두고, 대상 namespace에는 get만 남길 수 있다. 호출자는
+// INJECTOR_ALLOWED_SPAWN_NAMESPACES가 비어 있으면 대상 목록을 그대로 넘겨 분리 이전 동작을
+// 유지한다. 빈 목록은 CheckNamespaceAllowed와 같이 전부 거부한다.
+func CheckSpawnNamespaceAllowed(allowed []string, namespace string) error {
+	return checkNamespaceIn(allowed, namespace, "INJECTOR_ALLOWED_SPAWN_NAMESPACES, falling back to INJECTOR_ALLOWED_TARGET_NAMESPACES when unset")
+}
+
+func checkNamespaceIn(allowed []string, namespace, source string) error {
 	if namespace == "" {
 		return fmt.Errorf("namespace is empty")
 	}
@@ -36,7 +49,7 @@ func CheckNamespaceAllowed(allowed []string, namespace string) error {
 			return nil
 		}
 	}
-	return fmt.Errorf("namespace %q is outside the allowed list %v (INJECTOR_ALLOWED_TARGET_NAMESPACES)", namespace, allowed)
+	return fmt.Errorf("namespace %q is outside the allowed list %v (%s)", namespace, allowed, source)
 }
 
 // CheckDuration 은 duration 이 양수이고 DurationLimit 이하인지 검증한다.

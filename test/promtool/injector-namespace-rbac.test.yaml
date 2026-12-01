@@ -19,6 +19,10 @@ tests:
         values: '1x40'
       - series: 'loadscenario_namespace_rbac_allowed{allowed_namespace="ok",verb="list",pod="p1"}'
         values: '1x40'
+      # targetonly: 대상 전용 namespace는 컨트롤러가 get만 검사해 get 시리즈 하나만 낸다. create와 delete
+      # 시리즈가 없는 것이 권한 누락으로 잡히지 않아 미발화
+      - series: 'loadscenario_namespace_rbac_allowed{allowed_namespace="targetonly",verb="get",pod="p1"}'
+        values: '1x40'
       # missing: delete와 list 두 verb가 빠져도 namespace당 한 건
       - series: 'loadscenario_namespace_rbac_allowed{allowed_namespace="missing",verb="create",pod="p1"}'
         values: '1x40'

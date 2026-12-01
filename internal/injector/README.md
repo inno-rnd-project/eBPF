@@ -78,7 +78,7 @@ severity `critical`. binary 의 `DurationLimit` (30 분) 을 넘어 active=1 시
 
 - `kubectl -n ebpf-project get pods -l app.kubernetes.io/name=workload-injector` 로 Job Pod 상태 확인. 정상 종료 못한 Pod 가 있으면 강제 삭제
 - spawn 된 stress Pod 의 잔존 여부 확인: `kubectl get pods -A -l app.kubernetes.io/name=workload-injector,app.kubernetes.io/component=stress`. 잔존 시 수동 cleanup
-- ConfigMap lease 잔존: `kubectl -n ebpf-project get configmap -l app.kubernetes.io/component=lease`. 만료된 lease 는 운영자가 직접 삭제 (binary 가 만료된 lease 를 다음 cycle 에 자동 갱신하지만 수동 정리로 즉시 해소)
+- ConfigMap lease 잔존: `kubectl -n ebpf-stress get configmap -l app.kubernetes.io/component=lease` (lock은 부하 pod 생성 namespace에 둔다). 만료된 lease는 운영자가 직접 삭제 (binary가 만료된 lease를 다음 cycle에 자동 갱신하지만 수동 정리로 즉시 해소)
 
 ## 운영자 사용 절차
 

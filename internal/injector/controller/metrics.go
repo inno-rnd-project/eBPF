@@ -75,7 +75,7 @@ var (
 	NamespaceRBACAllowed = prometheus.NewGaugeVec(
 		prometheus.GaugeOpts{
 			Name: "loadscenario_namespace_rbac_allowed",
-			Help: "Latest SelfSubjectAccessReview result for the controller ServiceAccount's pods permission, per INJECTOR_ALLOWED_TARGET_NAMESPACES entry and verb (create, delete, get, list): 1 allowed, 0 denied (no Role/RoleBinding grants it, or the namespace does not exist; runs that spawn in or target the namespace fail with forbidden). Checked at startup and every 10 minutes by every replica. A failed review keeps the previous value. Diagnostic only, it does not gate reconciles.",
+			Help: "Latest SelfSubjectAccessReview result for the controller ServiceAccount's pods permission, per allowed namespace and verb (create, delete, get, list for INJECTOR_ALLOWED_SPAWN_NAMESPACES entries; get only for namespaces listed solely in INJECTOR_ALLOWED_TARGET_NAMESPACES): 1 allowed, 0 denied (no Role/RoleBinding grants it, or the namespace does not exist; runs that spawn in or target the namespace fail with forbidden). Checked at startup and every 10 minutes by every replica. A failed review keeps the previous value. Diagnostic only, it does not gate reconciles.",
 		},
 		[]string{"allowed_namespace", "verb"},
 	)
@@ -95,7 +95,7 @@ var (
 var NamespaceDeniedTotal = prometheus.NewCounterVec(
 	prometheus.CounterOpts{
 		Name: "loadscenario_namespace_denied_total",
-		Help: "LoadScenario runs refused by the allowed-namespace gate (#420). scope=target means spec.targetRef.namespace is outside INJECTOR_ALLOWED_TARGET_NAMESPACES; scope=spawn means the CR namespace (where stress pods would spawn) is outside the list.",
+		Help: "LoadScenario runs refused by the allowed-namespace gate (#420). scope=target means spec.targetRef.namespace is outside INJECTOR_ALLOWED_TARGET_NAMESPACES; scope=spawn means the CR namespace (where stress pods would spawn) is outside INJECTOR_ALLOWED_SPAWN_NAMESPACES (the target list when unset).",
 	},
 	[]string{"scope"},
 )
