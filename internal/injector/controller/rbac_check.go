@@ -17,6 +17,11 @@ import (
 // 기동 orphan sweep이 쓴다. configmaps와 leases는 lock namespace에서만 쓰므로 검사하지 않는다.
 var rbacCheckVerbs = []string{"create", "delete", "get", "list"}
 
+// rbacTargetVerbs는 대상 전용 namespace(생성 목록에는 없고 대상 목록에만 있는 namespace)에서 쓰는
+// verb다. 컨트롤러는 그곳에서 대상 pod의 nodeName만 조회하므로 get 하나면 충분하고, create나 delete를
+// 요구하면 의도적으로 좁힌 Role이 권한 누락으로 오인된다.
+var rbacTargetVerbs = []string{"get"}
+
 const (
 	// rbacCheckInterval은 재검사 주기다. Role은 기동 뒤에 추가하는 것이 곧 조치라 주기적으로 다시 봐야
 	// 재시작 없이 상태가 풀린다. alert의 for(15m)보다 짧아 일시적 거부는 발화 전에 한 번 재검사된다.
@@ -32,9 +37,14 @@ const (
 //
 // 검사는 진단용이라 fail open이다. 거부나 review 실패가 기동, reconcile, readiness를 막지 않는다.
 // SelfSubjectAccessReview 생성은 system:basic-user가 모든 인증 주체에 허용하므로 RBAC 추가가 필요 없다.
+//
+// Namespaces는 부하 pod를 생성하는 namespace라 rbacCheckVerbs 전부를 검사한다. TargetNamespaces는 부하
+// 대상 namespace이며, 그중 Namespaces에 없는 것은 대상 전용이라 rbacTargetVerbs만 검사한다. 두 목록을
+// 나누지 않는 배포는 Namespaces만 채우면 종전과 같다.
 type NamespaceRBACChecker struct {
-	Client     kubernetes.Interface
-	Namespaces []string
+	Client           kubernetes.Interface
+	Namespaces       []string
+	TargetNamespaces []string
 
 	// last는 namespace별 직전 상태다. 상태가 바뀔 때만 로그를 남겨 10분마다 같은 줄이 쌓이지 않게 한다.
 	last map[string]string
@@ -65,10 +75,12 @@ func (c *NamespaceRBACChecker) RunOnce(ctx context.Context) {
 		c.last = map[string]string{}
 	}
 	var allowed, denied, failed int
-	for _, ns := range c.Namespaces {
+	checks := c.checks()
+	for _, chk := range checks {
+		ns := chk.namespace
 		var deniedVerbs []string
 		var reviewErr error
-		for _, verb := range rbacCheckVerbs {
+		for _, verb := range chk.verbs {
 			if ctx.Err() != nil {
 				return // 종료 중의 취소는 review 실패로 세지 않는다.
 			}
@@ -113,7 +125,7 @@ func (c *NamespaceRBACChecker) RunOnce(ctx context.Context) {
 		c.last[ns] = state
 		switch {
 		case len(deniedVerbs) > 0:
-			logf("controller: rbac check ns=%s denied verbs=%s resource=pods: listed in INJECTOR_ALLOWED_TARGET_NAMESPACES but no Role/RoleBinding grants these verbs to this ServiceAccount, or the namespace does not exist; runs that spawn in or target it fail with forbidden", ns, strings.Join(deniedVerbs, ","))
+			logf("controller: rbac check ns=%s denied verbs=%s resource=pods role=%s: listed in the allowed namespace lists but no Role/RoleBinding grants these verbs to this ServiceAccount, or the namespace does not exist; runs that spawn in or target it fail with forbidden", ns, strings.Join(deniedVerbs, ","), chk.role)
 		case reviewErr != nil:
 			logf("controller: rbac check ns=%s review failed: %v (fail open, keeping last state, retry in %s)", ns, reviewErr, rbacCheckInterval)
 		case seen:
@@ -121,6 +133,35 @@ func (c *NamespaceRBACChecker) RunOnce(ctx context.Context) {
 		}
 	}
 	if first {
-		logf("controller: rbac check namespaces=%d verbs=%s allowed=%d denied=%d error=%d", len(c.Namespaces), strings.Join(rbacCheckVerbs, ","), allowed, denied, failed)
+		logf("controller: rbac check namespaces=%d verbs=%s allowed=%d denied=%d error=%d", len(checks), strings.Join(rbacCheckVerbs, ","), allowed, denied, failed)
 	}
+}
+
+// rbacCheck는 namespace 하나에 대한 검사 단위다. role은 로그에 남기는 구분(spawn 또는 target)이다.
+type rbacCheck struct {
+	namespace string
+	role      string
+	verbs     []string
+}
+
+// checks는 생성 namespace와 대상 전용 namespace를 검사 순서대로 펼친다. 같은 namespace가 양쪽 목록에
+// 있으면 더 넓은 생성 쪽 verb로 한 번만 검사한다.
+func (c *NamespaceRBACChecker) checks() []rbacCheck {
+	out := make([]rbacCheck, 0, len(c.Namespaces)+len(c.TargetNamespaces))
+	seen := make(map[string]bool, len(c.Namespaces)+len(c.TargetNamespaces))
+	for _, ns := range c.Namespaces {
+		if seen[ns] {
+			continue
+		}
+		seen[ns] = true
+		out = append(out, rbacCheck{namespace: ns, role: "spawn", verbs: rbacCheckVerbs})
+	}
+	for _, ns := range c.TargetNamespaces {
+		if seen[ns] {
+			continue
+		}
+		seen[ns] = true
+		out = append(out, rbacCheck{namespace: ns, role: "target", verbs: rbacTargetVerbs})
+	}
+	return out
 }

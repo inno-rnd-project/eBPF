@@ -108,8 +108,11 @@ spec:
             runbook_url: "https://github.com/inno-rnd-project/eBPF/blob/main/docs/injector/auto-scenarios.md#loadscenarioconsecutivefailures"
 
         # LoadScenarioNamespaceRBACMissing
-        # INJECTOR_ALLOWED_TARGET_NAMESPACES에는 있는데 컨트롤러 ServiceAccount의 pods 권한(create,
-        # delete, get, list 중 하나 이상)이 없는 namespace를 알린다. 허용 목록 게이트는 통과하고 pod
+        # 허용 목록에는 있는데 컨트롤러 ServiceAccount의 pods 권한이 없는 namespace를 알린다. 검사 verb는
+        # 컨트롤러가 정한다. INJECTOR_ALLOWED_SPAWN_NAMESPACES의 생성 namespace는 create, delete, get, list를,
+        # INJECTOR_ALLOWED_TARGET_NAMESPACES에만 있는 대상 전용 namespace는 get 하나만 검사해 그 verb의
+        # 시리즈만 낸다. 그래서 대상 전용 namespace에 create와 delete가 없는 것은 발화 사유가 아니다.
+        # 허용 목록 게이트는 통과하고 pod
         # 생성 시점에야 forbidden으로 실패하는 불일치를 run 전에 드러내는 용도다. 안쪽 max는 롤아웃 중
         # 옛 pod에 남은 값을 새 pod의 값으로 가리고, 바깥 min은 verb가 여럿 빠져도 namespace당 한 건만
         # 발화하게 한다. 컨트롤러가 10분마다 재검사하므로 for 15m은 일시적 거부를 한 번 재검사한 뒤

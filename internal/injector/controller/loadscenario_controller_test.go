@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -466,4 +467,72 @@ func TestReconcile_RetriesTargetAfterPreStartFailure(t *testing.T) {
 	if got.Status.RunState != injectorv1alpha1.RunStateRunning {
 		t.Errorf("runState=%q, want Running", got.Status.RunState)
 	}
+}
+
+// TestReconcile_SpawnNamespaceSplit 은 생성 목록과 대상 목록을 나눈 배포의 게이트를 단정한다. CR 이
+// 대상 전용 namespace 에 있으면 spawn 거부로 pod 이 생기지 않고, 생성 전용 namespace 의 CR 은 다른
+// namespace 의 대상을 지정해도 통과해 stress pod 과 lock 이 생성 namespace 쪽에만 생긴다.
+func TestReconcile_SpawnNamespaceSplit(t *testing.T) {
+	split := func(r *LoadScenarioReconciler) {
+		r.AllowedNamespaces = []string{"ebpf-project"}
+		r.AllowedSpawnNamespaces = []string{"ebpf-stress"}
+		r.LockNamespace = "ebpf-stress"
+	}
+	stressPods := func(r *LoadScenarioReconciler, ns string) int {
+		pods, _ := r.K8sClient.CoreV1().Pods(ns).List(context.Background(), metav1.ListOptions{LabelSelector: "app.kubernetes.io/component=stress"})
+		return len(pods.Items)
+	}
+
+	t.Run("대상 전용 namespace 의 CR 은 spawn 거부", func(t *testing.T) {
+		ls := scoreTriggerScenario()
+		ls.Spec.ScoreTrigger = nil
+		r, crClient := newScoreReconciler(ls, nil, time.Now())
+		split(r)
+
+		reconcileOnce(t, r, ls)
+
+		got := getScenario(t, crClient, ls)
+		var msg string
+		for _, c := range got.Status.Conditions {
+			if c.Type == "Ready" && c.Reason == "NamespaceDenied" {
+				msg = c.Message
+			}
+		}
+		if !strings.HasPrefix(msg, "spawn: ") {
+			t.Errorf("NamespaceDenied message=%q want spawn 거부: %+v", msg, got.Status.Conditions)
+		}
+		if n := stressPods(r, "ebpf-project") + stressPods(r, "ebpf-stress"); n != 0 {
+			t.Errorf("거부된 run 이 stress pod %d개 생성", n)
+		}
+	})
+
+	t.Run("생성 전용 namespace 의 CR 은 다른 namespace 대상을 허용", func(t *testing.T) {
+		ls := scoreTriggerScenario()
+		ls.Spec.ScoreTrigger = nil
+		ls.Namespace = "ebpf-stress"
+		r, crClient := newScoreReconciler(ls, nil, time.Now())
+		split(r)
+
+		reconcileOnce(t, r, ls)
+
+		got := getScenario(t, crClient, ls)
+		for _, c := range got.Status.Conditions {
+			if c.Reason == "NamespaceDenied" {
+				t.Fatalf("게이트가 거부함: %s", c.Message)
+			}
+		}
+		if got.Status.RunState != injectorv1alpha1.RunStateRunning {
+			t.Fatalf("runState=%q want Running: %+v", got.Status.RunState, got.Status.Conditions)
+		}
+		if stressPods(r, "ebpf-stress") != 1 || stressPods(r, "ebpf-project") != 0 {
+			t.Errorf("stress pod ebpf-stress=%d ebpf-project=%d want 1/0", stressPods(r, "ebpf-stress"), stressPods(r, "ebpf-project"))
+		}
+		lock := safety.LockName(ls.Spec.TargetRef.Namespace, ls.Spec.TargetRef.Name)
+		if _, err := r.K8sClient.CoreV1().ConfigMaps("ebpf-stress").Get(context.Background(), lock, metav1.GetOptions{}); err != nil {
+			t.Errorf("lock ConfigMap 이 ebpf-stress 에 없음: %v", err)
+		}
+		if _, err := r.K8sClient.CoreV1().ConfigMaps("ebpf-project").Get(context.Background(), lock, metav1.GetOptions{}); err == nil {
+			t.Error("lock ConfigMap 이 컨트롤러 namespace (ebpf-project) 에 생김")
+		}
+	})
 }

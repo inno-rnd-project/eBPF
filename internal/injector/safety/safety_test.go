@@ -153,3 +153,21 @@ func TestLockName_DifferentTargetsIsolated(t *testing.T) {
 		t.Errorf("lock names collide: %s %s %s", a, b, c)
 	}
 }
+
+// TestCheckSpawnNamespaceAllowed 는 생성 위치 전용 게이트가 대상 게이트와 같은 fail-closed 규칙을
+// 따르고, 거부 사유에 생성 목록 env 이름을 실어 운영자가 어느 목록을 고칠지 알 수 있게 하는지 본다.
+func TestCheckSpawnNamespaceAllowed(t *testing.T) {
+	if err := CheckSpawnNamespaceAllowed([]string{"ebpf-stress"}, "ebpf-stress"); err != nil {
+		t.Errorf("목록 안 namespace 거부: %v", err)
+	}
+	err := CheckSpawnNamespaceAllowed([]string{"ebpf-stress"}, "ebpf-project")
+	if err == nil || !strings.Contains(err.Error(), "INJECTOR_ALLOWED_SPAWN_NAMESPACES") {
+		t.Errorf("목록 밖 namespace err=%v want INJECTOR_ALLOWED_SPAWN_NAMESPACES 언급 거부", err)
+	}
+	if err := CheckSpawnNamespaceAllowed(nil, "ebpf-stress"); err == nil {
+		t.Error("빈 목록이 거부되지 않음 (fail-closed 위반)")
+	}
+	if err := CheckSpawnNamespaceAllowed([]string{"ebpf-stress"}, ""); err == nil {
+		t.Error("빈 namespace 가 거부되지 않음")
+	}
+}
