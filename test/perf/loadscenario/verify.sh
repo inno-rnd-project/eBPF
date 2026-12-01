@@ -6,8 +6,8 @@
 # 본 스크립트 는 dev cluster 전용 이며 prod 에서 실행 하지 않는다.
 set -euo pipefail
 
-# LoadScenario CR 은 부하 pod 생성 namespace (ebpf-stress) 에 둔다. 컨트롤러 Deployment 는 ebpf-project 에
-# 있어 rollout 확인은 CONTROLLER_NAMESPACE 로 따로 본다.
+# LoadScenario CR은 부하 pod 생성 namespace (ebpf-stress)에 둔다. 컨트롤러 Deployment는 ebpf-project에
+# 있어 rollout 확인은 CONTROLLER_NAMESPACE로 따로 본다.
 NAMESPACE="${LS_NAMESPACE:-ebpf-stress}"
 CONTROLLER_NAMESPACE="${LS_CONTROLLER_NAMESPACE:-ebpf-project}"
 TARGET_NS="${LS_TARGET_NAMESPACE:-correlation-stress}"

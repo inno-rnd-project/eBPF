@@ -31,11 +31,11 @@ func CheckNamespaceAllowed(allowed []string, namespace string) error {
 	return checkNamespaceIn(allowed, namespace, "INJECTOR_ALLOWED_TARGET_NAMESPACES")
 }
 
-// CheckSpawnNamespaceAllowed 는 부하 pod 생성 위치 (CR namespace, one-shot 경로의 SPAWN_NAMESPACE)
-// 전용 게이트다. 생성 목록을 대상 목록과 분리하면 pods create / delete 권한을 secret 과 특권
-// 워크로드가 없는 전용 namespace 에만 두고, 대상 namespace 에는 get 만 남길 수 있다. 호출자는
-// INJECTOR_ALLOWED_SPAWN_NAMESPACES 가 비어 있으면 대상 목록을 그대로 넘겨 분리 이전 동작을
-// 유지한다. 빈 목록은 CheckNamespaceAllowed 와 같이 전부 거부한다.
+// CheckSpawnNamespaceAllowed는 부하 pod 생성 위치 (CR namespace, one-shot 경로의 SPAWN_NAMESPACE)
+// 전용 게이트다. 생성 목록을 대상 목록과 분리하면 pods create / delete 권한을 secret과 특권
+// 워크로드가 없는 전용 namespace에만 두고, 대상 namespace에는 get만 남길 수 있다. 호출자는
+// INJECTOR_ALLOWED_SPAWN_NAMESPACES가 비어 있으면 대상 목록을 그대로 넘겨 분리 이전 동작을
+// 유지한다. 빈 목록은 CheckNamespaceAllowed와 같이 전부 거부한다.
 func CheckSpawnNamespaceAllowed(allowed []string, namespace string) error {
 	return checkNamespaceIn(allowed, namespace, "INJECTOR_ALLOWED_SPAWN_NAMESPACES, falling back to INJECTOR_ALLOWED_TARGET_NAMESPACES when unset")
 }

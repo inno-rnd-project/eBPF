@@ -154,7 +154,7 @@ func TestLockName_DifferentTargetsIsolated(t *testing.T) {
 	}
 }
 
-// TestCheckSpawnNamespaceAllowed 는 생성 위치 전용 게이트가 대상 게이트와 같은 fail-closed 규칙을
+// TestCheckSpawnNamespaceAllowed는 생성 위치 전용 게이트가 대상 게이트와 같은 fail-closed 규칙을
 // 따르고, 거부 사유에 생성 목록 env 이름을 실어 운영자가 어느 목록을 고칠지 알 수 있게 하는지 본다.
 func TestCheckSpawnNamespaceAllowed(t *testing.T) {
 	if err := CheckSpawnNamespaceAllowed([]string{"ebpf-stress"}, "ebpf-stress"); err != nil {

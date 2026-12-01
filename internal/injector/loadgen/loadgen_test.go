@@ -477,10 +477,10 @@ func TestSpawnedPodsCarryOwnerReference(t *testing.T) {
 	}
 }
 
-// TestSpawnedPodsAreHardened 는 네 부하 모듈이 만드는 모든 pod 이 최소 권한 설정을 갖는지 고정한다.
-// ServiceAccount token 을 마운트하지 않고, capability 를 전부 버리고, 권한 상승을 막고, seccomp 기본
-// 프로필을 쓰며, 이미지는 digest 로 고정돼야 한다. 부하 namespace 의 PSA baseline 이 거부하는 필드
-// (privileged, host namespace, hostPath) 도 없어야 한다.
+// TestSpawnedPodsAreHardened는 네 부하 모듈이 만드는 모든 pod이 최소 권한 설정을 갖는지 고정한다.
+// ServiceAccount token을 마운트하지 않고, capability를 전부 버리고, 권한 상승을 막고, seccomp 기본
+// 프로필을 쓰며, 이미지는 digest로 고정돼야 한다. 부하 namespace의 PSA baseline이 거부하는 필드
+// (privileged, host namespace, hostPath)도 없어야 한다.
 func TestSpawnedPodsAreHardened(t *testing.T) {
 	for _, kind := range []Kind{KindCPU, KindMemory, KindNetwork, KindGPU} {
 		t.Run(string(kind), func(t *testing.T) {

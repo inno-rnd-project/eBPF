@@ -531,7 +531,7 @@ func splitNamespaces(raw string) []string {
 	return out
 }
 
-// spawnNamespacesOrTarget 는 부하 pod 생성 위치 허용 목록 (INJECTOR_ALLOWED_SPAWN_NAMESPACES) 을
+// spawnNamespacesOrTarget는 부하 pod 생성 위치 허용 목록 (INJECTOR_ALLOWED_SPAWN_NAMESPACES)을
 // 돌려준다. 미설정이면 대상 목록을 그대로 써서 두 목록을 나누기 이전 배포와 같이 동작한다.
 func spawnNamespacesOrTarget(target []string) []string {
 	if spawn := splitNamespaces(envOr("INJECTOR_ALLOWED_SPAWN_NAMESPACES", "")); len(spawn) > 0 {

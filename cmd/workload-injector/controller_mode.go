@@ -45,11 +45,11 @@ type controllerConfig struct {
 	// AllowedNamespaces 는 #420 의 허용 namespace 목록이다 (comma 구분). RBAC namespace 한정
 	// Role 과 같은 목록으로 배포한다.
 	AllowedNamespaces []string
-	// AllowedSpawnNamespaces 는 부하 pod 생성 위치 (CR namespace) 전용 허용 목록이다. 비어 있으면
-	// AllowedNamespaces 를 그대로 쓴다. pods create / delete Role 을 둔 namespace 만 적는다.
+	// AllowedSpawnNamespaces는 부하 pod 생성 위치 (CR namespace) 전용 허용 목록이다. 비어 있으면
+	// AllowedNamespaces를 그대로 쓴다. pods create / delete Role을 둔 namespace만 적는다.
 	AllowedSpawnNamespaces []string
-	// LockNamespace 는 동시 실행 lock ConfigMap 의 namespace 다. 비어 있으면 leader election
-	// namespace 를 쓴다 (종전 동작). 따로 두면 컨트롤러 namespace 의 configmaps 권한을 없앨 수 있다.
+	// LockNamespace는 동시 실행 lock ConfigMap의 namespace다. 비어 있으면 leader election
+	// namespace를 쓴다 (종전 동작). 따로 두면 컨트롤러 namespace의 configmaps 권한을 없앨 수 있다.
 	LockNamespace string
 }
 
@@ -87,7 +87,7 @@ func loadControllerConfig() *controllerConfig {
 	if err := fs.Parse(os.Args[1:]); err != nil && err != flag.ErrHelp {
 		log.Printf("controller flag parse: %v", err)
 	}
-	// lock namespace 기본값은 flag 로 바뀔 수 있는 leader election namespace 를 따르므로 flag
+	// lock namespace 기본값은 flag로 바뀔 수 있는 leader election namespace를 따르므로 flag
 	// 파싱 뒤에 확정한다.
 	if c.LockNamespace == "" {
 		c.LockNamespace = c.LeaderElectionNS
@@ -155,7 +155,7 @@ func runControllerMode() int {
 		SelfPodNamespace:  os.Getenv("POD_NAMESPACE"),
 		SelfPodUID:        os.Getenv("POD_UID"),
 		AllowedNamespaces: cfg.AllowedNamespaces,
-		// 생성 위치 전용 목록. env 미설정이면 loadControllerConfig 가 대상 목록으로 채운다.
+		// 생성 위치 전용 목록. env 미설정이면 loadControllerConfig가 대상 목록으로 채운다.
 		AllowedSpawnNamespaces: cfg.AllowedSpawnNamespaces,
 	}
 	if err := reconciler.SetupWithManager(mgr); err != nil {
@@ -168,8 +168,8 @@ func runControllerMode() int {
 	// Running 시나리오의 pod 는 age 가드가 보호한다.
 	if err := mgr.Add(manager.RunnableFunc(func(ctx context.Context) error {
 		// #420 RBAC 가 namespace 한정 Role 로 축소되어 전 namespace list 는 forbidden 이다.
-		// 부하 pod 는 생성 허용 목록 namespace 에만 생길 수 있으므로 그 목록 순회가 완전 커버다.
-		// 대상 전용 namespace 는 pods list 권한이 없어 훑지 않는다.
+		// 부하 pod는 생성 허용 목록 namespace에만 생길 수 있으므로 그 목록 순회가 완전 커버다.
+		// 대상 전용 namespace는 pods list 권한이 없어 훑지 않는다.
 		for _, ns := range cfg.AllowedSpawnNamespaces {
 			swept, err := loadgen.SweepOrphans(ctx, k8sClient, ns, safety.DurationLimit)
 			if err != nil {

@@ -5,14 +5,14 @@ kind: Kustomization
 # 두지 않는다. injector 만 단독 deploy 는 사용 사례가 아니며 운영자는 netobs / gpuobs 가 선행 배포된
 # 상태에서 본 매니페스트를 적용한다.
 #
-# 전역 namespace transformer 는 두지 않는다. 모든 namespaced 리소스가 namespace 를 명시하고, 전역
-# 필드는 부하 pod 전용 namespace (ebpf-stress) 의 리소스까지 ebpf-project 로 덮어쓴다.
+# 전역 namespace transformer는 두지 않는다. 모든 namespaced 리소스가 namespace를 명시하고, 전역
+# 필드는 부하 pod 전용 namespace (ebpf-stress)의 리소스까지 ebpf-project로 덮어쓴다.
 resources:
   - serviceaccount.yaml
   - clusterrole.yaml
   - role.yaml
-  # 부하 pod 전용 namespace 와 그 안의 Role / quota / NetworkPolicy. pods create / delete 는 이
-  # namespace 에만 부여된다.
+  # 부하 pod 전용 namespace와 그 안의 Role / quota / NetworkPolicy. pods create / delete는 이
+  # namespace에만 부여된다.
   - stress-namespace.yaml
   - stress-role.yaml
   - stress-resourcequota.yaml

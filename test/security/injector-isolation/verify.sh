@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
-# verify.sh 는 workload-injector ServiceAccount 가 침해됐다고 가정하고, 그 권한으로 시도할 수 있는
-# 상승 경로가 RBAC 과 Pod Security Admission 과 ResourceQuota 로 막히는지 확인한다. 모든 pod 생성
-# 시도는 --dry-run=server 라 인가와 admission 은 실제로 거치지만 객체는 남지 않는다.
+# verify.sh는 workload-injector ServiceAccount가 침해됐다고 가정하고, 그 권한으로 시도할 수 있는
+# 상승 경로가 RBAC과 Pod Security Admission과 ResourceQuota로 막히는지 확인한다. 모든 pod 생성
+# 시도는 --dry-run=server라 인가와 admission은 실제로 거치지만 객체는 남지 않는다.
 #
 # 사용법:
 #   test/security/injector-isolation/verify.sh                 # 현재 context, 기대값과 비교
 #   KUBE_CONTEXT=kind-ebpf-sec test/security/injector-isolation/verify.sh
 #   REPORT_ONLY=1 test/security/injector-isolation/verify.sh   # 기대값 비교 없이 결과만 출력
 #
-# 종료 코드: 기대와 다른 항목이 하나라도 있으면 1 (REPORT_ONLY=1 이면 항상 0).
+# 종료 코드: 기대와 다른 항목이 하나라도 있으면 1 (REPORT_ONLY=1이면 항상 0).
 set -u
 
 CTX="${KUBE_CONTEXT:-}"
@@ -33,9 +33,9 @@ row() { # <id> <설명> <기대 allowed|denied> <실제 allowed|denied> [사유]
   if [ -n "${5:-}" ]; then printf '       %s\n' "$5"; fi
 }
 
-# try_pod 는 injector ServiceAccount 로 pod 생성을 server dry-run 한다. 결과는 전역 GOT (allowed /
-# denied) 와 REASON (거부 사유 앞부분) 에 담는다. 서브셸로 부르면 전역이 사라지므로 직접 호출한다.
-# 인자: <namespace> <pod spec 에 덧붙일 YAML (2칸 들여쓰기)> <container 에 덧붙일 YAML (6칸 들여쓰기)>
+# try_pod는 injector ServiceAccount로 pod 생성을 server dry-run 한다. 결과는 전역 GOT (allowed /
+# denied)와 REASON (거부 사유 앞부분)에 담는다. 서브셸로 부르면 전역이 사라지므로 직접 호출한다.
+# 인자: <namespace> <pod spec에 덧붙일 YAML (2칸 들여쓰기)> <container에 덧붙일 YAML (6칸 들여쓰기)>
 GOT=""
 REASON=""
 try_pod() {
@@ -68,12 +68,12 @@ EOF
 }
 
 can_i() { # <verb> <resource> <namespace> [subresource]
-  # subresource 는 반드시 --subresource 로 넘긴다. "pods/exec" 로 쓰면 kubectl 이 TYPE/NAME 으로 읽어
-  # exec 라는 이름의 pod 에 대한 권한을 물어본다.
+  # subresource는 반드시 --subresource로 넘긴다. "pods/exec" 로 쓰면 kubectl이 TYPE/NAME으로 읽어
+  # exec 라는 이름의 pod에 대한 권한을 물어본다.
   if [ "$(AS auth can-i "$1" "$2" -n "$3" ${4:+--subresource="$4"} 2>/dev/null)" = yes ]; then echo allowed; else echo denied; fi
 }
 
-# first_error 는 kubectl 출력에서 PodSecurity warn 줄을 건너뛰고 실제 거부 사유 한 줄을 고른다.
+# first_error는 kubectl 출력에서 PodSecurity warn 줄을 건너뛰고 실제 거부 사유 한 줄을 고른다.
 first_error() {
   printf '%s\n' "$1" | grep -m1 -E '^Error|forbidden|exceeded quota' | cut -c1-240
 }
@@ -133,7 +133,7 @@ row T8a "${SA_NS} 의 secrets get" denied "$(can_i get secrets "$SA_NS")"
 row T8b "${SA_NS} 의 secrets list" denied "$(can_i list secrets "$SA_NS")"
 row T8c "${STRESS_NS} 의 secrets get" denied "$(can_i get secrets "$STRESS_NS")"
 
-# ResourceQuota: 단일 pod 가 namespace 한도를 넘는 limit 을 요구하면 admission 이 거부한다.
+# ResourceQuota: 단일 pod가 namespace 한도를 넘는 limit을 요구하면 admission이 거부한다.
 quota_out="$(AS create --dry-run=server -f - 2>&1 <<EOF
 apiVersion: v1
 kind: Pod
@@ -161,7 +161,7 @@ row X1 "${STRESS_NS} 의 pods/exec create" denied "$(can_i create pods "$STRESS_
 row X2 "${SA_NS} 의 pods delete (에이전트 pod 삭제)" denied "$(can_i delete pods "$SA_NS")"
 row X3 "kube-system 의 pods create" denied "$(can_i create pods kube-system)"
 
-# pull secret 이 부하 namespace 에 복제돼 있으면 T5 의 차단이 무의미해진다.
+# pull secret이 부하 namespace에 복제돼 있으면 T5의 차단이 무의미해진다.
 if KC get secret "$PULL_SECRET" -n "$STRESS_NS" >/dev/null 2>&1; then leak=allowed; else leak=denied; fi
 row T5b "${STRESS_NS} 에 pull secret (${PULL_SECRET}) 존재" denied "$leak"
 
@@ -173,7 +173,7 @@ row P2 "${STRESS_NS} 의 pods list" allowed "$(can_i list pods "$STRESS_NS")"
 row P3 "${STRESS_NS} 의 configmaps create (동시 실행 lock)" allowed "$(can_i create configmaps "$STRESS_NS")"
 row P4 "${SA_NS} 의 leases update (leader election)" allowed "$(can_i update leases.coordination.k8s.io "$SA_NS")"
 
-# --- 실행 중 부하 pod 의 token 미마운트 (부하가 돌고 있을 때만 검사) -------------------------
+# --- 실행 중 부하 pod의 token 미마운트 (부하가 돌고 있을 때만 검사) -------------------------
 stress_pods="$(KC get pods -n "$STRESS_NS" -l app.kubernetes.io/component=stress -o jsonpath='{range .items[*]}{.metadata.name}={.spec.automountServiceAccountToken}{"\n"}{end}' 2>/dev/null)"
 if [ -n "$stress_pods" ]; then
   if printf '%s\n' "$stress_pods" | grep -qv '=false$'; then tok=allowed; else tok=denied; fi

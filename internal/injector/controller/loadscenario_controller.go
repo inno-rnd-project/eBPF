@@ -82,13 +82,13 @@ type LoadScenarioReconciler struct {
 	// 과 부하 pod 생성 위치 (CR namespace) 가 목록 밖이면 run 을 거부한다. RBAC 의 namespace 한정
 	// Role 과 같은 목록으로 배포되어 본 게이트가 1차, RBAC forbidden 이 최후 방어선이 된다.
 	AllowedNamespaces []string
-	// AllowedSpawnNamespaces 는 부하 pod 생성 위치 (CR namespace) 전용 허용 목록이다. 비어 있으면
-	// AllowedNamespaces 를 그대로 써서 목록 분리 이전과 같이 동작한다. 분리해 두면 대상 namespace
-	// 에는 pods get 만 주고 create / delete 는 생성 전용 namespace 에만 줄 수 있다.
+	// AllowedSpawnNamespaces는 부하 pod 생성 위치 (CR namespace) 전용 허용 목록이다. 비어 있으면
+	// AllowedNamespaces를 그대로 써서 목록 분리 이전과 같이 동작한다. 분리해 두면 대상 namespace에는
+	// pods get만 주고 create / delete는 생성 전용 namespace에만 줄 수 있다.
 	AllowedSpawnNamespaces []string
 }
 
-// spawnNamespaces 는 생성 위치 게이트가 쓸 목록을 돌려준다. 전용 목록이 없으면 대상 목록이다.
+// spawnNamespaces는 생성 위치 게이트가 쓸 목록을 돌려준다. 전용 목록이 없으면 대상 목록이다.
 func (r *LoadScenarioReconciler) spawnNamespaces() []string {
 	if len(r.AllowedSpawnNamespaces) > 0 {
 		return r.AllowedSpawnNamespaces
@@ -172,7 +172,7 @@ func (r *LoadScenarioReconciler) Reconcile(ctx context.Context, req ctrl.Request
 
 	// #420 허용 namespace 게이트. 부하 pod 생성 위치 (CR namespace) 와 부하 대상
 	// (targetRef.namespace) 이 허용 목록 밖이면 거부하고 카운터와 condition 으로 노출한다.
-	// 생성 위치는 생성 전용 목록 (없으면 대상 목록) 으로, 대상은 대상 목록으로 따로 검증한다.
+	// 생성 위치는 생성 전용 목록 (없으면 대상 목록)으로, 대상은 대상 목록으로 따로 검증한다.
 	// spec 변경 없이는 해소되지 않으므로 requeue 하지 않는다 (spec 변경 이벤트가 재평가를 유발).
 	if err := safety.CheckSpawnNamespaceAllowed(r.spawnNamespaces(), ls.Namespace); err != nil {
 		logger.Info("namespace gate refused spawn namespace", "error", err.Error())
@@ -617,9 +617,9 @@ func (r *LoadScenarioReconciler) handleDeletion(ctx context.Context, ls *injecto
 	if err := r.forceReleaseLease(ctx, ls); err != nil && !apierrors.IsNotFound(err) {
 		return ctrl.Result{}, err
 	}
-	// 생성 허용 목록 밖의 namespace 에는 게이트가 run 을 막아 부하 pod 이 생긴 적이 없고, 컨트롤러는
-	// 그곳의 pods list 권한도 없다. 정리를 시도하면 forbidden 으로 finalizer 가 영영 풀리지 않아 CR 이
-	// Terminating 에 멈추므로 (잘못된 namespace 에 만든 CR 을 지우는 경우) 정리를 건너뛴다.
+	// 생성 허용 목록 밖의 namespace에는 게이트가 run을 막아 부하 pod이 생긴 적이 없고, 컨트롤러는
+	// 그곳의 pods list 권한도 없다. 정리를 시도하면 forbidden으로 finalizer가 영영 풀리지 않아 CR이
+	// Terminating에 멈추므로 (잘못된 namespace에 만든 CR을 지우는 경우) 정리를 건너뛴다.
 	if safety.CheckSpawnNamespaceAllowed(r.spawnNamespaces(), ls.Namespace) == nil {
 		if err := r.cleanupStressPods(ctx, ls); err != nil {
 			return ctrl.Result{}, err

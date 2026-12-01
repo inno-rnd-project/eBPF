@@ -470,9 +470,9 @@ func TestReconcile_RetriesTargetAfterPreStartFailure(t *testing.T) {
 	}
 }
 
-// TestReconcile_SpawnNamespaceSplit 은 생성 목록과 대상 목록을 나눈 배포의 게이트를 단정한다. CR 이
-// 대상 전용 namespace 에 있으면 spawn 거부로 pod 이 생기지 않고, 생성 전용 namespace 의 CR 은 다른
-// namespace 의 대상을 지정해도 통과해 stress pod 과 lock 이 생성 namespace 쪽에만 생긴다.
+// TestReconcile_SpawnNamespaceSplit은 생성 목록과 대상 목록을 나눈 배포의 게이트를 단정한다. CR이
+// 대상 전용 namespace에 있으면 spawn 거부로 pod이 생기지 않고, 생성 전용 namespace의 CR은 다른
+// namespace의 대상을 지정해도 통과해 stress pod과 lock이 생성 namespace 쪽에만 생긴다.
 func TestReconcile_SpawnNamespaceSplit(t *testing.T) {
 	split := func(r *LoadScenarioReconciler) {
 		r.AllowedNamespaces = []string{"ebpf-project"}
@@ -538,10 +538,10 @@ func TestReconcile_SpawnNamespaceSplit(t *testing.T) {
 	})
 }
 
-// TestReconcile_DeletionInDeniedNamespace 는 생성 허용 목록 밖 namespace 의 CR 삭제가 멈추지 않는지
-// 고정한다. 그 namespace 에는 pods list 권한이 없어 (RBAC forbidden) 정리를 시도하면 finalizer 가
-// 풀리지 않고 CR 이 Terminating 에 남는다. 게이트가 run 을 막아 정리할 pod 이 없으므로 정리 없이
-// finalizer 를 풀어야 한다.
+// TestReconcile_DeletionInDeniedNamespace는 생성 허용 목록 밖 namespace의 CR 삭제가 멈추지 않는지
+// 고정한다. 그 namespace에는 pods list 권한이 없어 (RBAC forbidden) 정리를 시도하면 finalizer가
+// 풀리지 않고 CR이 Terminating에 남는다. 게이트가 run을 막아 정리할 pod이 없으므로 정리 없이
+// finalizer를 풀어야 한다.
 func TestReconcile_DeletionInDeniedNamespace(t *testing.T) {
 	ls := scoreTriggerScenario()
 	ls.Spec.ScoreTrigger = nil
