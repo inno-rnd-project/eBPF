@@ -34,7 +34,8 @@
 
 | 변수 | 기본값 | 설명 |
 |---|---|---|
-| `LS_NAMESPACE` | `ebpf-project` | LoadScenario CR 생성 namespace |
+| `LS_NAMESPACE` | `ebpf-stress` | LoadScenario CR 생성 namespace (부하 pod 도 여기에 생긴다) |
+| `LS_CONTROLLER_NAMESPACE` | `ebpf-project` | controller Deployment namespace |
 | `LS_TARGET_NAMESPACE` | `correlation-stress` | 부하 대상 Pod namespace |
 | `LS_TARGET_POD` | `victim` | 부하 대상 Pod 이름 |
 | `LS_NAME` | `verify-cpu-smoke` | LoadScenario CR 이름 |

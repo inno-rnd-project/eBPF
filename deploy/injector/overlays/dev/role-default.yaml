@@ -1,6 +1,11 @@
-# #420 dev 의 추가 허용 namespace (default). 예제 시나리오와 수동 테스트가 default namespace 의
-# pod 를 대상으로 쓸 수 있게 base 의 Role / RoleBinding 쌍을 default namespace 로 복제한 것이다.
-# 컨트롤러 env INJECTOR_ALLOWED_TARGET_NAMESPACES 의 목록 (kustomization patch) 과 정합해야 한다.
+# dev 의 추가 대상 namespace (default). 예제 시나리오와 수동 테스트가 default namespace 의 pod 를
+# 부하 대상으로 쓸 수 있게 한다. 대상 namespace 에서 컨트롤러가 하는 일은 대상 pod 의 nodeName
+# 조회뿐이라 pods get 만 부여한다. 부하 pod 생성과 lock 은 ebpf-stress 에서만 일어나므로 (base 의
+# stress-role.yaml) 종전에 여기 있던 pods create / delete 와 configmaps 권한은 제거했다. 컨트롤러 env
+# INJECTOR_ALLOWED_TARGET_NAMESPACES 의 목록 (kustomization patch) 과 정합해야 한다.
+#
+# correlation-stress 의 같은 Role 은 그 namespace 를 만드는 test/correlation-stress/ 에 둔다. 여기에
+# 두면 harness 를 적용하지 않은 cluster 에서 namespace 부재로 apply 가 실패한다.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
@@ -12,10 +17,7 @@ metadata:
 rules:
   - apiGroups: [""]
     resources: ["pods"]
-    verbs: ["get", "list", "watch", "create", "delete"]
-  - apiGroups: [""]
-    resources: ["configmaps"]
-    verbs: ["get", "create", "update", "delete"]
+    verbs: ["get"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding

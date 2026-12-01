@@ -1,0 +1,21 @@
+# 부하 namespace 의 총량 상한. safety.IntensityLimits 가 run 하나의 강도를 막는다면 본 quota 는
+# 침해된 컨트롤러나 잘못 만든 다수의 LoadScenario 가 pod 을 무한정 만드는 것을 막는다.
+#
+# 산정: run 하나는 pod 1개 (cpu / memory / gpu) 또는 2개 (network server / client) 를 쓰고, 강도
+# 상한은 cpu 4 core, memory 2Gi 다. 동시 3~4 run 을 수용하는 값으로 둔다. limits 를 quota 대상으로
+# 두면 limits 없는 pod 은 admission 에서 거부되므로, 이 namespace 의 모든 pod 은 cpu / memory
+# limits 를 명시해야 한다 (loadgen 의 부하 pod 은 전부 명시한다).
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: workload-injector-stress
+  namespace: ebpf-stress
+  labels:
+    app.kubernetes.io/name: workload-injector
+    app.kubernetes.io/part-of: ebpf-project
+spec:
+  hard:
+    pods: "10"
+    limits.cpu: "8"
+    limits.memory: 8Gi
+    requests.nvidia.com/gpu: "2"

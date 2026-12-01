@@ -8,7 +8,11 @@ resources:
   - ../../base
   - role-default.yaml
 
-# #420 dev 는 default namespace 도 부하 대상으로 허용한다 (role-default.yaml 의 RBAC 과 정합).
+# dev 는 default 와 correlation-stress 의 pod 도 부하 대상으로 허용한다. 대상 namespace 마다 pods
+# get Role 이 있어야 한다 (default 는 role-default.yaml, correlation-stress 는 그 namespace 를 만드는
+# test/correlation-stress/ 의 injector-target-role.yaml). harness 를 적용하지 않은 cluster 에서는
+# correlation-stress 가 없어 LoadScenarioNamespaceRBACMissing 이 발화하므로, 쓰지 않는 cluster 는
+# 아래 두 목록에서 correlation-stress 를 뺀다. 부하 pod 생성 위치는 base 의 ebpf-stress 그대로다.
 # strategic merge 라 env 는 name 키 기준으로 병합된다.
 patches:
   - patch: |-
@@ -24,7 +28,17 @@ patches:
               - name: controller
                 env:
                   - name: INJECTOR_ALLOWED_TARGET_NAMESPACES
-                    value: "ebpf-project,default"
+                    value: "ebpf-project,correlation-stress,default"
+  # one-shot Job (test/injector-examples, test/perf) 은 envFrom 으로 이 ConfigMap 을 읽는다. 컨트롤러와
+  # 같은 대상 목록을 줘 두 실행 경로의 게이트가 어긋나지 않게 한다.
+  - patch: |-
+      apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: workload-injector
+        namespace: ebpf-project
+      data:
+        INJECTOR_ALLOWED_TARGET_NAMESPACES: "ebpf-project,correlation-stress,default"
 
 # 컨트롤러 이미지는 ghcr 레지스트리에서 받는다. 종전 로컬 전용 태그(workload-injector:x.y.z)는
 # 빌드한 노드의 docker에만 존재해, 그 노드가 DiskPressure로 파드를 축출하고 kubelet 이미지 GC가

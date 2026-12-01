@@ -1,0 +1,36 @@
+# 부하 pod 의 통신 범위를 namespace 내부와 DNS 로 한정한다. network 부하는 같은 namespace 의 iperf3
+# server / client 사이에서만 흐르고 (headless Service workload-injector 의 DNS 이름으로 접근),
+# cpu / memory / gpu 부하는 통신이 필요 없다. 침해된 컨트롤러가 이 namespace 에 임의 이미지를 띄워도
+# cluster 내부 서비스나 외부로 나가지 못한다. 이미지 pull 은 kubelet 이 노드에서 수행하므로 본
+# 정책의 영향을 받지 않는다.
+#
+# DNS 는 kube-system 의 53 포트만 연다. NodeLocal DNSCache 처럼 resolver 가 kube-system pod 이 아닌
+# cluster 는 iperf3 client 의 이름 해석이 막히므로 그 주소에 맞는 egress 규칙을 overlay 에서 더한다.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: workload-injector-stress
+  namespace: ebpf-stress
+  labels:
+    app.kubernetes.io/name: workload-injector
+    app.kubernetes.io/part-of: ebpf-project
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - podSelector: {}
+  egress:
+    - to:
+        - podSelector: {}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP

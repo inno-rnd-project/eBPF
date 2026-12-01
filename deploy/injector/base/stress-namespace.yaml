@@ -1,0 +1,24 @@
+# 부하 pod 전용 namespace. workload-injector 가 pods create / delete 를 갖는 유일한 namespace 라
+# 컨트롤러가 침해돼도 여기서 만들 수 있는 pod 의 범위가 곧 피해 상한이다. 그래서 다음을 지킨다.
+#
+#   - enforce: baseline. privileged, hostPath, hostPID / hostNetwork, 위험 capability 추가를
+#     admission 이 거부한다. ebpf-project 는 agent 2종의 hostPID 때문에 privileged 를 유지해야 해서
+#     (deploy/netobs/base/namespace.yaml) 부하 pod 을 같은 namespace 에 두면 이 차단이 불가능하다.
+#   - secret 을 두지 않는다. GHCR pull secret 은 ebpf-project 에만 있고 부하 pod 은 공개 이미지만
+#     쓰므로 pod 에 secret 을 마운트해 꺼내는 경로가 없다. 이 namespace 에 pull secret 을 복제하지
+#     않는다.
+#   - ResourceQuota (stress-resourcequota.yaml) 와 NetworkPolicy (stress-networkpolicy.yaml) 로
+#     pod 수와 자원과 통신 범위를 한정한다.
+#
+# warn / audit 은 restricted 로 둬 runAsNonRoot 등 남은 격차를 이벤트로 수집한다. 부하 pod 스펙이
+# restricted 를 충족하면 enforce 를 올린다.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: ebpf-stress
+  labels:
+    pod-security.kubernetes.io/enforce: baseline
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+    app.kubernetes.io/name: workload-injector
+    app.kubernetes.io/part-of: ebpf-project
