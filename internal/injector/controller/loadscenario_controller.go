@@ -617,8 +617,13 @@ func (r *LoadScenarioReconciler) handleDeletion(ctx context.Context, ls *injecto
 	if err := r.forceReleaseLease(ctx, ls); err != nil && !apierrors.IsNotFound(err) {
 		return ctrl.Result{}, err
 	}
-	if err := r.cleanupStressPods(ctx, ls); err != nil {
-		return ctrl.Result{}, err
+	// 생성 허용 목록 밖의 namespace 에는 게이트가 run 을 막아 부하 pod 이 생긴 적이 없고, 컨트롤러는
+	// 그곳의 pods list 권한도 없다. 정리를 시도하면 forbidden 으로 finalizer 가 영영 풀리지 않아 CR 이
+	// Terminating 에 멈추므로 (잘못된 namespace 에 만든 CR 을 지우는 경우) 정리를 건너뛴다.
+	if safety.CheckSpawnNamespaceAllowed(r.spawnNamespaces(), ls.Namespace) == nil {
+		if err := r.cleanupStressPods(ctx, ls); err != nil {
+			return ctrl.Result{}, err
+		}
 	}
 	controllerutil.RemoveFinalizer(ls, FinalizerName)
 	if err := r.Update(ctx, ls); err != nil {

@@ -11,6 +11,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	k8sfake "k8s.io/client-go/kubernetes/fake"
 	k8stesting "k8s.io/client-go/testing"
@@ -535,4 +536,38 @@ func TestReconcile_SpawnNamespaceSplit(t *testing.T) {
 			t.Error("lock ConfigMap 이 컨트롤러 namespace (ebpf-project) 에 생김")
 		}
 	})
+}
+
+// TestReconcile_DeletionInDeniedNamespace 는 생성 허용 목록 밖 namespace 의 CR 삭제가 멈추지 않는지
+// 고정한다. 그 namespace 에는 pods list 권한이 없어 (RBAC forbidden) 정리를 시도하면 finalizer 가
+// 풀리지 않고 CR 이 Terminating 에 남는다. 게이트가 run 을 막아 정리할 pod 이 없으므로 정리 없이
+// finalizer 를 풀어야 한다.
+func TestReconcile_DeletionInDeniedNamespace(t *testing.T) {
+	ls := scoreTriggerScenario()
+	ls.Spec.ScoreTrigger = nil
+	now := metav1.NewTime(time.Now())
+	ls.DeletionTimestamp = &now
+	r, crClient := newScoreReconciler(ls, nil, time.Now())
+	r.AllowedNamespaces = []string{"ebpf-project"}
+	r.AllowedSpawnNamespaces = []string{"ebpf-stress"}
+	r.LockNamespace = "ebpf-stress"
+	listed := 0
+	r.K8sClient.(*k8sfake.Clientset).PrependReactor("list", "pods", func(k8stesting.Action) (bool, runtime.Object, error) {
+		listed++
+		return true, nil, apierrors.NewForbidden(schema.GroupResource{Resource: "pods"}, "", errors.New("no list in controller namespace"))
+	})
+
+	reconcileOnce(t, r, ls)
+
+	if listed != 0 {
+		t.Errorf("거부 namespace 에 pods list 를 %d회 시도", listed)
+	}
+	var got injectorv1alpha1.LoadScenario
+	err := crClient.Get(context.Background(), types.NamespacedName{Namespace: ls.Namespace, Name: ls.Name}, &got)
+	if err == nil && len(got.Finalizers) != 0 {
+		t.Errorf("finalizer 가 남아 CR 이 Terminating 에 멈춘다: %v", got.Finalizers)
+	}
+	if err != nil && !apierrors.IsNotFound(err) {
+		t.Fatalf("get: %v", err)
+	}
 }
