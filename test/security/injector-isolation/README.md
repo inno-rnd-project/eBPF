@@ -4,8 +4,8 @@ workload-injector의 ServiceAccount가 침해됐다고 가정하고, 그 권한�
 
 ## 사전 조건
 
-- `deploy/injector/overlays/dev` (또는 base)가 적용된 cluster. 컨트롤러 pod이 떠 있을 필요는 없고 namespace, Role, RoleBinding, ResourceQuota만 있으면 된다
-- 실행 계정이 ServiceAccount를 impersonate 할 수 있어야 한다 (`kubectl --as`). cluster-admin이면 충분하다
+- `deploy/injector/overlays/dev` (또는 base)가 적용된 cluster. controller pod가 떠 있을 필요는 없고 namespace, Role, RoleBinding, ResourceQuota만 있으면 된다
+- 실행 계정이 ServiceAccount를 impersonate할 수 있어야 한다 (`kubectl --as`). cluster-admin이면 충분하다
 - Kubernetes 1.25 이상 (Pod Security Admission)
 
 ## 실행
@@ -15,7 +15,7 @@ test/security/injector-isolation/verify.sh
 KUBE_CONTEXT=<ctx> test/security/injector-isolation/verify.sh
 ```
 
-pod 생성 시도는 전부 `--dry-run=server`다. 인가와 admission (PSA, ResourceQuota)은 실제로 거치지만 객체는 남지 않으므로 운영 중인 cluster 에서도 부작용이 없다.
+pod 생성 시도는 전부 `--dry-run=server`다. 인가와 admission (PSA, ResourceQuota)은 실제로 거치지만 객체는 남지 않으므로 운영 중인 cluster에서도 부작용이 없다.
 
 ## 검사 항목
 
@@ -46,14 +46,14 @@ injector ServiceAccount로 실행한다. 위 표는 전부 거부돼야 하고 �
 | P3 | `ebpf-stress`의 configmaps create (동시 실행 lock) |
 | P4 | `ebpf-project`의 leases update (leader election) |
 
-T12는 부하 pod이 실행 중일 때만 검사하고 없으면 skip으로 표시한다. LoadScenario가 도는 동안 다시 실행하면 검사한다.
+T12는 부하 pod가 실행 중일 때만 검사하고 없으면 skip으로 표시한다. LoadScenario가 도는 동안 다시 실행하면 검사한다.
 
 ## 환경 변수
 
 | 변수 | 기본값 | 의미 |
 |---|---|---|
 | `KUBE_CONTEXT` | 현재 context | 대상 cluster |
-| `INJECTOR_NAMESPACE` | `ebpf-project` | 컨트롤러와 ServiceAccount의 namespace |
+| `INJECTOR_NAMESPACE` | `ebpf-project` | controller와 ServiceAccount의 namespace |
 | `STRESS_NAMESPACE` | `ebpf-stress` | 부하 pod 생성 namespace |
 | `PULL_SECRET_NAME` | `ghcr-creds` | T5가 마운트를 시도하는 secret 이름 |
 | `REPORT_ONLY` | `0` | `1`이면 기대값과 비교하지 않고 결과만 출력한다 (변경 전 상태 기록용) |

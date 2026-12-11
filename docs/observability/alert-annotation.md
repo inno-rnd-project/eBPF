@@ -1,6 +1,6 @@
-# alert annotation 운영자 가이드
+# alert annotation 운영 가이드
 
-이슈 #90의 dashboard alert annotation 표시에 대한 운영자 가이드다. 7 dashboard의 시계열 패널에 alert 발화 시점을 vertical line으로 자동 표시해 운영자가 spike 시점에서 동시 발화 alert를 즉시 확인 가능하게 한다. 본 가이드는 severity별 iconColor 매핑과 dashboard별 alert scope 필터링 그리고 RCA 진입 흐름의 표준을 정리한다.
+이슈 #90의 dashboard alert annotation 표시에 대한 운영 가이드다. 아래 scope 표의 dashboard 7개는 시계열 패널에 alert 발화 시점을 vertical line으로 자동 표시해 운영자가 spike 시점에서 동시 발화 alert를 즉시 확인할 수 있게 한다. `deploy/dashboards/`의 dashboard는 8개이고, 나머지 하나인 `pod-drilldown`에는 annotation이 없다. 본 가이드는 severity별 iconColor 매핑과 dashboard별 alert scope 필터링 그리고 RCA 진입 흐름의 표준을 정리한다.
 
 ## 사용 시나리오
 
@@ -21,7 +21,7 @@
 
 ## dashboard별 alert scope 필터링
 
-같은 alert가 7 dashboard에 동시 vertical line으로 표시되면 운영자의 시각 피로가 누적되므로 `component` 라벨 기반 필터로 dashboard마다 자기 도메인 alert만 표시한다.
+같은 alert가 dashboard 7개에 동시 vertical line으로 표시되면 운영자의 시각 피로가 누적되므로 `component` 라벨 기반 필터로 dashboard마다 자기 도메인 alert만 표시한다.
 
 | dashboard | component 필터 | 의도 |
 |---|---|---|
@@ -32,10 +32,11 @@
 | `gpu-network-correlation` | `component=~"netobs\|gpuobs\|netobs-capacity\|gpuobs-capacity\|netobs-anomaly\|gpuobs-anomaly"` | 두 도메인 cross-scope alert와 양 도메인의 anomaly spike 표시 |
 | `workload-injector` | `component="injector"` | 부하 주입 도메인 alert만 표시 |
 | `rca-summarizer` | 없음 (전체) | alert-driven summary의 RCA 진입점이라 전체 alert 시간선 표시 |
+| `pod-drilldown` | annotation 없음 | 단일 pod 기준 통합 뷰 (#178). `annotations.list`가 없어 vertical line을 표시하지 않는다 |
 
 ## annotation의 표시 표준
 
-7 dashboard의 annotation은 다음 공통 표준을 따른다.
+dashboard 7개의 annotation은 다음 공통 표준을 따른다.
 
 - `expr`에 `ALERTS{alertstate="firing"}` 명시로 firing 상태만 표시 (pending은 noise 증폭 회피)
 - `tagKeys: "severity,component,alertname"`로 Grafana의 annotation 검색과 필터 일관성 보장
@@ -66,8 +67,8 @@ annotation 자체의 url 진입은 Grafana 12.x 표준에서 미지원이라 다
 
 - alert resolution annotation은 본 이슈 범위 밖으로 firing event 한정. resolution 표시는 별도 follow-up 이슈로 위임
 - pending state annotation은 noise 증폭 위험으로 비목표 명시 (for 절 대기 중 vertical line 표시 회피)
-- panel-level annotation scope (특정 패널에만 vertical line 표시) 는 Grafana 12.x 미지원으로 dashboard-level 전체 적용
+- panel-level annotation scope (특정 패널에만 vertical line 표시)는 Grafana 12.x 미지원으로 dashboard-level 전체 적용
 - annotation의 historical retention 정책은 prometheus retention과 분리되어 본 이슈 변경 사항 없음
 - annotation hover의 url 진입은 Grafana 12.x 표준 미지원으로 #87 panel link 위임
-- `observability-overview`의 `Capacity trends` row (4주 / 30일 timeFrom) 에 annotation 시간 범위 정합 적용은 별도 annotation rule 신설 복잡도가 본 이슈 단순 "vertical line 표시" 목표와 분리 가능해 follow-up 이슈로 위임
-- info severity와 none severity (Watchdog 등 kube-prometheus 기본 alert) 는 vertical line 표시 가치 미흡으로 본 표준에서 제외
+- `observability-overview`의 `Capacity trends` row (4주 / 30일 timeFrom)에 annotation 시간 범위 정합 적용은 별도 annotation rule 신설 복잡도가 본 이슈 단순 "vertical line 표시" 목표와 분리 가능해 follow-up 이슈로 위임
+- info severity와 none severity (Watchdog 등 kube-prometheus 기본 alert)는 vertical line 표시 가치 미흡으로 본 표준에서 제외

@@ -1,32 +1,31 @@
 # netobs drop reason 매핑
 
-netobs가 emit하는 `netobs_drop_total`과 `netobs_drop_events_labeled_total` 메트릭의 `reason` 코드와 `drop_reason` 이름, `drop_category` 분류의 의미를 정리한다. 매핑은 런타임에 호스트 kernel의 tracepoint format 파일을 파싱해 동적으로 구성되므로 본 문서는 검증 환경(kernel 6.8.0-60-generic) 기준 스냅샷이다.
+netobs가 emit하는 `netobs_drop_total`과 `netobs_drop_events_labeled_total` 메트릭의 `reason` 코드, `drop_reason` 이름, `drop_category`와 `drop_stage` 분류의 의미를 정리한다. 매핑은 런타임에 호스트 kernel의 tracepoint format 파일을 파싱해 동적으로 구성되므로 본 문서는 검증 환경(kernel 6.8.0-60-generic) 기준 스냅샷이다.
 
-## 메트릭 표면
+## 메트릭 카탈로그
 
-netobs는 drop 이벤트를 두 종류의 메트릭으로 emit한다. 카디널리티가 다르므로 용도에 맞게 골라 쓴다.
+netobs는 drop 이벤트를 아래 두 메트릭으로 emit한다. 카디널리티가 다르므로 용도에 맞게 골라 쓴다. 소켓 종료 정리는 drop으로 세지 않고 세 번째 메트릭으로 따로 센다.
 
 | 메트릭 | 라벨 | 용도 |
 |---|---|---|
 | `netobs_drop_total` | `reason` (kernel 정수 코드) | 전체 drop 추세 추적. 카디널리티 최소. |
-| `netobs_drop_events_labeled_total` | `node`, `src_namespace`, `src_workload`, `traffic_scope`, `direction`, `drop_reason` (정규화된 이름), `drop_category` (분류) | 운영 진단. Pod attribution과 사람이 읽는 이름, 카테고리. |
+| `netobs_drop_events_labeled_total` | `node`, `src_namespace`, `src_workload`, `traffic_scope`, `direction`, `drop_reason` (정규화된 이름), `drop_category` (원인 분류), `drop_stage` (경로 단계 분류), `dst_namespace`, `dst_workload` | 운영 진단. Pod attribution과 사람이 읽는 이름, 카테고리. |
+| `netobs_sock_teardown_total` | `node`, `src_namespace`, `src_workload`, `traffic_scope`, `direction`, `dst_namespace`, `dst_workload` | 소켓 종료 시 큐에 남은 skb 해제 건수(#345). reason이 `NOT_SPECIFIED`이고 TCP 소켓이 `TCP_CLOSE` 상태인 이벤트이며 위 두 drop 메트릭에는 들어가지 않는다. 값이 크면 짧은 TCP 연결이 많다는 뜻이다. |
 
 ## 동적 매핑 메커니즘
 
-netobs agent의 `internal/netobs/drop/reasons.go`는 시작 시 호스트 kernel의 reason 테이블을 로드한다. 경로 우선순위는 `DROP_REASON_FORMAT_PATH` 환경변수 (override) 설정 여부에 따라 다음 두 분기 중 하나가 적용된다.
+netobs agent의 `internal/netobs/drop/reasons.go`는 시작 시 호스트 kernel의 reason 테이블을 로드한다. 다음 순서로 파일을 시도하고 처음 읽힌 파일을 쓴다.
 
-| override 설정 여부 | 시도 순서 |
-|---|---|
-| 설정됨 (`DROP_REASON_FORMAT_PATH` 비어있지 않음) | (1) override 경로 (2) `/sys/kernel/debug/tracing/events/skb/kfree_skb/format` |
-| 설정 안 됨 (default) | (1) `/sys/kernel/tracing/events/skb/kfree_skb/format` (2) `/sys/kernel/debug/tracing/events/skb/kfree_skb/format` |
+1. `DROP_REASON_FORMAT_PATH` 환경변수(또는 `-drop-reason-format` flag)의 경로. 지정하지 않으면 `/sys/kernel/tracing/events/skb/kfree_skb/format`이다
+2. `/sys/kernel/debug/tracing/events/skb/kfree_skb/format`
 
 위 파일의 `{ <code>, "<name>" }` 패턴을 정규식으로 추출하고 `SKB_DROP_REASON_` 또는 `SKB_` 접두어를 제거해 정규화된 이름을 만든다. 로드 실패 시 `REASON_<code>` 형식의 fallback 이름을 사용한다. agent 로그에 다음 한 줄로 적재 결과가 남는다.
 
-```
+```text
 drop reason runtime map loaded from /sys/kernel/tracing/events/skb/kfree_skb/format (86 entries)
 ```
 
-`/sys/kernel/tracing`은 대부분의 Linux 배포판에서 tracefs로 자동 마운트되어 노출되지만, 배포판/설정에 따라 미마운트이거나 접근 권한이 제한될 수 있다. 마운트가 없으면 위 두 번째 경로 `/sys/kernel/debug/tracing` (debugfs 안의 tracing) 을 통해 동일 파일이 노출되는 경우가 많고, 둘 다 없으면 운영자가 호스트에서 `mount -t tracefs nodev /sys/kernel/tracing` 으로 명시 마운트해야 한다. agent가 `hostPID`를 사용해 호스트 PID 네임스페이스를 공유하지만 호스트의 마운트 상태나 LSM 정책까지 자동 해소되지는 않는다.
+`/sys/kernel/tracing`은 대부분의 Linux 배포판에서 tracefs로 자동 마운트되지만, 배포판과 설정에 따라 마운트되지 않았거나 접근 권한이 제한될 수 있다. `deploy/netobs/base/daemonset.yaml`은 호스트의 `/sys/kernel/tracing`만 컨테이너에 마운트하고 debugfs(`/sys/kernel/debug`)는 마운트하지 않는다(#410). 그래서 기본 배포에서는 두 번째 경로를 읽을 수 없다. 호스트에 tracefs 마운트가 없으면 운영자가 호스트에서 `mount -t tracefs nodev /sys/kernel/tracing`으로 마운트해야 한다. agent가 `hostPID`로 호스트 PID namespace를 공유하지만 호스트의 마운트 상태나 LSM 정책까지 해결해 주지는 않는다.
 
 ## drop_category 분류
 
@@ -44,9 +43,27 @@ drop reason runtime map loaded from /sys/kernel/tracing/events/skb/kfree_skb/for
 | 8 | `device` | `TAP`, `DEV_`, `OTHERHOST` 포함 | 디바이스 헤더 / TAP / 자신 앞이 아닌 패킷 |
 | 9 | `unknown` | 위 어느 것도 매칭 안 됨 | 분류 보류 (TCP 상태 머신 관련 다수가 여기에 속함) |
 
+## drop_stage 분류
+
+`drop_stage`는 같은 `drop_reason` 이름을 근거로 패킷이 송신·수신 경로의 어느 단계에서 떨어졌는지를 분류한다(#197). `drop_category`가 원인을 나누고 `drop_stage`는 위치를 나눈다. `reasons.go`의 `Stage` 함수가 아래 순서로 매칭하며, `TC`, `TCP`, `SOCK`, `SOCKET`은 `_` 토큰 경계로, 나머지는 부분 문자열로 본다. `netobs_drop_events_labeled_total`에만 있는 라벨이다.
+
+| 순서 | 값 | 매칭 패턴 |
+|---|---|---|
+| 1 | `ingress_tc` | `TC` 토큰이 있고 `INGRESS` 포함 |
+| 2 | `egress_tc` | `TC` 토큰이 있고 `EGRESS` 포함 |
+| 3 | `egress_qdisc` | `QDISC`, `QUEUE`, `TSO` 포함 |
+| 4 | `recv_reorder` | `OFO`, `OLD_DATA`, `ZEROWINDOW` 포함 |
+| 5 | `socket` | `LISTEN` 포함 |
+| 6 | `recv_tcp` | `TCP` 토큰 |
+| 7 | `socket` | `SOCK` 또는 `SOCKET` 토큰 |
+| 8 | `routing` | `ROUTE`, `NEIGH`, `RPFILTER` 포함 |
+| 9 | `ingress_early` | `XDP`, `NETFILTER` 포함 |
+| 10 | `protocol` | `IP_`, `IPV6`, `PROTO`, `HDR`, `CSUM`, `PKT` 포함 |
+| 11 | `unknown` | 위 어느 것도 매칭 안 됨 |
+
 ## kernel 6.8.0-60-generic의 reason 표
 
-아래 표는 코드 2부터 86까지의 85개 reason을 정리한 것이다 (코드 87 `MAX`는 sentinel이라 표에서 제외). agent 로그의 `(86 entries)` 카운트는 sentinel을 포함한 런타임 map 크기다. `정규화된 이름` 열은 agent가 emit하는 `drop_reason` 라벨 값이다. `분류` 열은 위 표의 우선순위를 적용한 결과다.
+아래 표는 코드 2부터 86까지의 85개 reason을 정리한 것이다 (코드 87 `MAX`는 sentinel이라 표에서 제외). agent 로그의 `(86 entries)` 카운트는 sentinel을 포함한 런타임 map 크기다. `정규화된 이름` 열은 agent가 emit하는 `drop_reason` 라벨 값이다. `분류` 열은 앞의 `drop_category` 표의 우선순위를 적용한 결과다.
 
 | 코드 | 정규화된 이름 | 분류 | 한글 설명 |
 |---:|---|---|---|
@@ -138,6 +155,8 @@ drop reason runtime map loaded from /sys/kernel/tracing/events/skb/kfree_skb/for
 
 코드 1은 kernel format 파일에 정의되지 않으나 BPF 경로에서 일부 호출 site가 보고할 수 있다. 이 경우 agent는 `REASON_1` fallback 이름을 부여하며 분류는 `unknown`이 된다.
 
+코드 2 `NOT_SPECIFIED` 가운데 TCP 소켓이 `TCP_CLOSE` 상태일 때 발생한 것은 소켓 종료 정리로 보고 drop 메트릭 대신 `netobs_sock_teardown_total`로 센다(#345).
+
 ## PromQL 예시
 
 운영에서 자주 쓰는 쿼리 패턴이다.
@@ -169,8 +188,8 @@ sum by (src_namespace, src_workload, traffic_scope) (
 
 `netobs_drop_total`은 `reason` 정수 라벨만 가지므로 카테고리 필터링이 불가하다. 카테고리 분석에는 항상 `netobs_drop_events_labeled_total`을 사용한다.
 
-## 한계와 운영 노트
+## 한계
 
 본 표는 kernel 6.8.0-60-generic의 `enum skb_drop_reason` 정의를 기준으로 작성됐다. kernel 버전이 다르면 코드와 이름의 매핑이 달라지므로 agent 로그의 `drop reason runtime map loaded ... (N entries)` 한 줄이 본 표보다 우선한다. 코드의 의미가 바뀌는 회귀는 드물지만 N 값이 본 문서의 86과 크게 다르면 호스트 kernel의 `/sys/kernel/tracing/events/skb/kfree_skb/format`을 직접 확인해 표를 재작성한다.
 
-`drop_category` 분류기는 `socket`의 토큰 경계 매칭과 나머지 카테고리의 부분 문자열 매칭 기반이라 새로운 reason 이름이 들어와도 동작한다. `PACKET_SOCK_ERROR`는 `SOCK` 토큰을 가져 socket으로 분류된다 (#145의 토큰 경계 매칭 보정). 다만 부분 문자열 매칭과 매칭 순서에 의존하는 다른 카테고리는 분류 정확도가 의도와 다를 수 있다 (예: `IP_RPFILTER`가 routing이 아닌 policy로, `FULL_RING`이 resource가 아닌 queue로, `DEV_HDR`이 device가 아닌 protocol로 분류). 이런 분류 갭이 운영에서 문제 되는 경우 `internal/netobs/drop/reasons.go`의 `Category` 함수에 패턴이나 매칭 순서를 조정한다.
+`drop_category` 분류기는 `socket`의 토큰 경계 매칭과 나머지 카테고리의 부분 문자열 매칭 기반이라 새로운 reason 이름이 들어와도 동작한다. `PACKET_SOCK_ERROR`는 `SOCK` 토큰을 가져 socket으로 분류된다 (#145의 토큰 경계 매칭 보정). 다만 부분 문자열 매칭과 매칭 순서에 의존하는 다른 카테고리는 분류 정확도가 의도와 다를 수 있다 (예: `IP_RPFILTER`가 routing이 아닌 policy로, `FULL_RING`이 resource가 아닌 queue로, `DEV_HDR`이 device가 아닌 protocol로 분류). 이런 분류 갭이 운영에서 문제가 되는 경우 `internal/netobs/drop/reasons.go`의 `Category` 함수에 패턴이나 매칭 순서를 조정한다.
