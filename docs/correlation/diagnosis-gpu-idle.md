@@ -1,6 +1,6 @@
 # GPU 유휴 원인 진단 가이드
 
-본 가이드는 `node:gpu_idle:5m` alert이 발화했을 때 cause score를 조합해 원인을 짚는 절차를 정리한다. 모든 cause score는 0-1로 정규화되며 PrometheusRule 그룹 `netobs-gpuobs.gpu-idle.recording` 에서 정의된다. dominant cause 엔진은 8 cause(`pcie_saturation`, `network_pressure`, `cpu_throttle`, `memory_pressure`, `host_compute_stall`, `dcgm_pcie_replay`, `nccl_collective_stall`, `thermal`)로 동작하며, alert 그룹 `netobs-gpuobs.gpu-idle.alerts` 가 본 score 임계 기반으로 8종 `GPUIdleWith*` alert을 발화한다. `dcgm_pcie_replay` 와 `nccl_collective_stall` 은 base score가 node 단위(`node:dcgm_pcie_replay_score:5m`, `node:nccl_collective_stall_score:5m`)이며 DCGM / NCCL 텔레메트리 기반이라 데이터센터 GPU 환경에서만 활성된다. `thermal` 은 base score가 node 단위(`node:gpu_thermal_score:5m`)이며 `gpuobs_thermal_correlation_score:5m`(temperature와 hw_thermal_slowdown throttle의 Pearson 상관) 기반이라 발열로 clock이 강하되는 노드에서 활성된다.
+이 가이드는 GPU 유휴 (`node:gpu_idle:5m` 상승)와 함께 `GPUIdleWith*` alert가 발화했을 때 cause score를 조합해 원인을 짚는 절차를 정리한다. cause score는 모두 0-1로 정규화되며 `deploy/gpuobs/base/prometheus-rule-idle-cause.yaml` (PrometheusRule `netobs-gpuobs-idle-cause`)에서 정의된다. GPU 유휴 정의와 PCIe, network, CPU, memory, host stall score는 `netobs-gpuobs.gpu-idle.recording` 그룹에 있고, DCGM, NCCL, thermal, cgroup 경합 score와 dominant cause 판정은 `netobs-gpuobs.dominant-cause.recording` 그룹에 있다. dominant cause 엔진의 cause 목록은 [GPU 유휴 dominant cause 운영 가이드](../observability/gpu-idle-dominant-cause.md)를 기준으로 한다. alert 그룹 `netobs-gpuobs.gpu-idle.alerts` (`prometheus-rule-alerts.yaml`)가 cause별 `GPUIdleWith*` alert를 발화하며, `cgroup_contention`에는 전용 alert가 없다. alert의 실제 조건은 아래 "score cutoff 가이드"에 있다. `dcgm_pcie_replay` 와 `nccl_collective_stall` 은 base score가 node 단위(`node:dcgm_pcie_replay_score:5m`, `node:nccl_collective_stall_score:5m`)이며 DCGM / NCCL 텔레메트리 기반이라 데이터센터 GPU 환경에서만 활성화된다. `thermal` 은 base score가 node 단위(`node:gpu_thermal_score:5m`)이며 `gpuobs_thermal_correlation_score:5m`(temperature와 hw_thermal_slowdown throttle의 Pearson 상관) 기반이라 발열로 clock이 강하되는 노드에서 활성화된다.
 
 ## score 조합 패턴별 해석 표
 
@@ -11,10 +11,11 @@
 | network_retrans_score만 우세 | TCP 재전송이 잦아 application throughput이 들쭉날쭉한 상태. 네트워크 품질 저하 | netobs `dst_namespace` / `dst_workload` 라벨로 어떤 peer와의 통신에서 retrans 발생 중인지 식별, 네트워크 admin과 협업 |
 | cpu_throttle_score만 우세 | 컨테이너 CPU limit이 너무 낮아 host side에서 GPU 작업 dispatcher가 throttle됨 | Pod의 CPU limit 상향 또는 GPU 워크로드의 CPU dependency 분석 (data loader, preprocessor 등) |
 | memory_pressure_score만 우세 | 컨테이너 메모리가 limit에 임박해 OOMKill 직전 또는 swap thrashing | Pod의 memory limit 상향 또는 batch size 축소 |
-| host_compute_stall_score만 우세 | host측 CUDA launch가 baseline 미만이거나 GPU device memory가 포화됨. host 또는 device 측 자원 한계로 GPU 작업이 진행되지 않는 가장 직접적 신호 | `gpuobs_cuda_kernel_launches_total` rate로 host 측 dispatcher 상태 확인, `gpuobs_pod_memory_used_bytes` / `gpuobs_device_memory_total_bytes` 비율로 device memory 포화 확인 |
+| host_compute_stall_score만 우세 | host 측 CUDA launch가 baseline 미만이거나 GPU device memory가 포화됨. host 또는 device 측 자원 한계로 GPU 작업이 진행되지 않는 가장 직접적 신호 | `gpuobs_cuda_kernel_launches_total` rate로 host 측 dispatcher 상태 확인, `gpuobs_pod_memory_used_bytes` / `gpuobs_device_memory_total_bytes` 비율로 device memory 포화 확인 |
 | dcgm_pcie_replay_score만 우세 | DCGM PCIe replay 카운터 상승. PCIe link error로 인한 retry가 GPU의 compute 진입을 지연시키는 hardware 신호 (데이터센터 GPU). pcie_saturation(대역폭 점유)과 의미 구분 | `DCGM_FI_DEV_PCIE_REPLAY_COUNTER` rate로 link error 추이 확인, PCIe link 품질 / riser / 슬롯 점검 후 hardware admin과 협업 |
 | nccl_collective_stall_score만 우세 | NCCL collective(allreduce/broadcast 등)의 rank 간 sync 대기로 GPU가 유휴 (데이터센터 multi-GPU). host_compute_stall(kernel launch 부족)과 의미 구분 | `gpuobs_nccl_collective_duration_seconds` 로 collective 대기 추이 확인, rank 간 부하 불균형 / straggler / 통신 토폴로지 점검 |
 | thermal_score만 우세 | temperature와 hw_thermal_slowdown throttle이 함께 상승. 발열로 clock이 강하되어 GPU 활용이 떨어진 상태. host/device 자원 한계가 아닌 냉각 문제 | `gpuobs_device_temperature_celsius` 와 `gpuobs_device_throttle_active{reason="hw_thermal_slowdown"}` 추이 확인, 냉각 / 팬 / 통풍 / power limit 점검 |
+| cgroup_contention_score만 우세 | pod의 cgroup PSI (cpu / memory / io pressure)가 높아 실제 stall 시간이 길다. throttle 비율이나 working_set 비율 휴리스틱에 잡히지 않는 경합 신호 | `gpuobs_pod_cpu_pressure_ratio`, `gpuobs_pod_memory_pressure_ratio`, `gpuobs_pod_io_pressure_ratio`로 stall이 큰 자원을 확인한 뒤 해당 자원의 limit 또는 같은 노드의 경합 pod 조정 |
 | pcie_saturation + network_throughput 동시 우세 | 데이터 pipeline 전반이 I/O bound. Pod 외부에서 데이터를 받고 GPU로 보내는 두 단계 모두 포화 | end-to-end pipeline 검토, 데이터 로더 / NCCL 통신 / cudaMemcpy 단계별 측정 |
 | pcie_saturation + host_compute_stall 동시 우세 | PCIe 대역폭 한계로 device memory가 채워지지 않아 host side도 launch 부족 | h2d 전송 우선순위 분석, `pinned memory` 또는 zero-copy 도입 검토 |
 | cpu_throttle + host_compute_stall 동시 우세 | host CPU가 throttle되어 CUDA API 호출 자체가 느림. inference latency가 GPU가 아닌 host에 묶임 | CPU limit 상향 + data loader worker 수 조정 |
@@ -22,9 +23,9 @@
 
 위 표는 prod 운영 경험을 누적해 갱신한다. 신규 패턴은 PR로 본 docs를 함께 갱신하는 것을 컨벤션으로 한다.
 
-## network_pressure dominant cause와 TCP 재전송 (#154)
+## network_pressure dominant cause와 TCP 재전송
 
-dominant cause enum의 `network_pressure`는 throughput saturation과 TCP 재전송 두 신호를 함께 반영한다. base score는 canonical `pod:network_pressure_score:5m`이며 `pod:network_throughput_score:5m`과 `pod:network_retrans_score:5m`의 element-wise max다. 이 score를 node와 cluster와 victim 차원이 모두 rollup하므로, TCP 재전송이 GPU 유휴를 유발하면 `network_pressure`가 dominant cause로 직접 분류된다. 재전송을 별도 cause slot으로 분리하지 않아 `gpu_idle_cause_sum:5m` 분모와 tie-breaker offset은 변경 없이 정합을 유지한다.
+dominant cause enum의 `network_pressure`는 throughput saturation과 TCP 재전송 두 신호를 함께 반영한다 (#154). base score는 canonical `pod:network_pressure_score:5m`이며 `pod:network_throughput_score:5m`과 `pod:network_retrans_score:5m`의 element-wise max다. 이 score를 node, cluster, victim 차원이 모두 rollup하므로, TCP 재전송이 GPU 유휴를 유발하면 `network_pressure`가 dominant cause로 직접 분류된다. 재전송을 별도 cause slot으로 분리하지 않아 `gpu_idle_cause_sum:5m` 분모와 tie-breaker offset은 변경 없이 정합을 유지한다.
 
 dominant cause가 `network_pressure`로 잡히면 다음 순서로 throughput-driven인지 retrans-driven인지 세부 진단한다.
 
@@ -91,18 +92,23 @@ CPU throttle은 cAdvisor의 `container_cpu_cfs_throttled_periods_total` 과 `con
 
 ## score cutoff 가이드
 
-| Score | Warning cutoff | Critical cutoff | 산출 근거 |
+아래 표는 score별 판독 기준과 그 score에 대응하는 alert의 실제 조건이다. 모든 `GPUIdleWith*` alert는 같은 노드의 `node:gpu_idle:5m > 0.5`를 함께 요구하고 `for: 5m`로 발화한다. severity는 `GPUIdleWithHostComputeStall`만 critical이고 나머지는 warning이다.
+
+| Score | 판독 기준 | 대응 alert의 조건 | 산출 근거 |
 |---|---|---|---|
-| node:gpu_idle:5m | 0.5 | 0.8 | 5분 윈도우의 50% 이상 유휴면 alert 조건 만족, 80%는 즉시 대응이 필요한 수준 |
-| node:gpu_pcie_saturation_score:5m | 0.7 | 0.9 | PCIe는 burst가 흔해 0.7부터 의미, 0.9 이상은 sustained 포화 |
-| pod:network_throughput_score:5m | 0.7 | 0.9 | NIC 측정 정확도가 낮아 (양방향 합산 근사) 보수적 cutoff |
-| pod:network_retrans_score:5m | 0.05 | 0.10 | 정상 클러스터 내부 통신은 0.01 미만, 5% 이상이면 sustained 문제 |
-| pod:cpu_throttle_score:5m | 0.3 | 0.5 | 30% 이상 period가 throttle되면 host측 dispatcher 영향 시작 |
-| pod:memory_pressure_score:5m | 0.9 | 0.95 | OOM 임박 신호이므로 다른 score보다 cutoff가 높음 |
-| pod:host_compute_stall_score:5m | 0.7 | 0.9 | host stall은 GPU 활용 자체를 막아 critical 우선순위 |
-| node:dcgm_pcie_replay_score:5m | 0.7 | 0.9 | replay 100/sec를 1.0으로 정규화. 0.7(70/sec)부터 link error가 sustained, 0.9 이상은 심각한 link 품질 저하 |
-| node:nccl_collective_stall_score:5m | 0.7 | 0.9 | collective-seconds/sec 1.0을 1.0으로 정규화. 0.7부터 rank가 시간의 70%를 collective 대기에 사용 |
-| node:gpu_thermal_score:5m | 0.7 | 0.9 | temperature와 hw_thermal_slowdown throttle의 Pearson 상관. 0.7부터 발열이 throttle로 직결, 0.9 이상은 강한 thermal 제약 |
+| node:gpu_idle:5m | 0.5 | 모든 `GPUIdleWith*` alert의 공통 조건 `node:gpu_idle:5m > 0.5` | 5분 윈도우의 50% 이상 유휴 |
+| node:gpu_pcie_saturation_score:5m | 0.7 | `GPUIdleWithPCIeSaturation`: score `> 0.7` | PCIe는 burst가 흔해 0.7부터 의미 |
+| pod:network_throughput_score:5m | 0.7 | `GPUIdleWithNetworkPressure`: `pod:network_throughput_score_rise:5m > 0.7` | NIC 측정 정확도가 낮아 (양방향 합산 근사) 보수적 cutoff |
+| pod:network_retrans_score:5m | 0.05 | `GPUIdleWithNetworkPressure`: `pod:network_retrans_score_rise:5m > 0.05` | 정상 클러스터 내부 통신은 0.01 미만, 5% 이상이면 sustained 문제 |
+| pod:cpu_throttle_score:5m | 0.3 | `GPUIdleWithCPUThrottle`: `pod:cpu_throttle_score_rise:5m > 0.3` | 30% 이상 period가 throttle되면 host 측 dispatcher 영향 시작 |
+| pod:memory_pressure_score:5m | 0.9 | `GPUIdleWithMemoryPressure`: `pod:memory_pressure_score_rise:5m > 0.3` | 절대값 0.9는 OOM 임박 신호. alert는 상승분으로 판정하며 0.9 상승은 사실상 불가능해 임계가 0.3이다 |
+| pod:host_compute_stall_score:5m | 0.7 | `GPUIdleWithHostComputeStall`: `pod:host_compute_stall_score_rise:5m > 0.7` | host stall은 GPU 활용 자체를 막아 critical 우선순위 |
+| node:dcgm_pcie_replay_score:5m | 0.7 | `GPUIdleWithDCGMPCIeReplay`: score `> 0.7` | replay 100/sec를 1.0으로 정규화. 0.7(70/sec)부터 link error가 sustained |
+| node:nccl_collective_stall_score:5m | 0.7 | `GPUIdleWithNCCLCollectiveStall`: score `> 0.7` | collective-seconds/sec 1.0을 1.0으로 정규화. 0.7부터 rank가 시간의 70%를 collective 대기에 사용 |
+| node:gpu_thermal_score:5m | 0.7 | `GPUIdleWithThermal`: score `> 0.7` | temperature와 hw_thermal_slowdown throttle의 Pearson 상관. 0.7부터 발열이 throttle로 직결 |
+| pod:cgroup_contention_score:5m | 정해진 기준 없음 | 전용 alert 없음 (dominant cause weight에만 반영) | cgroup PSI some avg10의 5분 max |
+
+pod 단위 score의 alert는 절대값이 아니라 baseline 대비 상승분 `pod:*_score_rise:5m`로 판정한다 (#244). baseline은 30분 전부터 1시간 30분 전까지의 평균이다. limit에 상시 근접한 pod처럼 GPU 유휴와 무관하게 일정한 신호는 상승분이 0에 가까워 발화하지 않으며, 이런 상시 압박은 절대값 score로 확인한다. `GPUIdleWithNetworkPressure`는 throughput 조건과 retrans 조건 중 하나만 만족해도 발화한다.
 
 cutoff는 워크로드별로 조정한다. inference 워크로드는 burst가 적어 cutoff를 낮추고, batch training은 burst가 잦아 cutoff를 높이는 식이다. PrometheusRule을 수정하지 않고 alert의 expression 직접 수정 (kustomize patch) 으로 cluster 단위 cutoff 조정이 가능하다.
 
@@ -122,7 +128,7 @@ cAdvisor의 `pod` / `namespace` 라벨과 netobs / gpuobs의 `src_pod` / `src_na
 ### 같은 pod의 다중 cause score를 동시에 보기
 
 ```promql
-# 한 pod의 6개 score를 동시 표시 (Grafana table panel 호환)
+# 한 pod의 pod 단위 score를 한꺼번에 표시 (Grafana table panel 호환)
 {__name__=~"pod:.*_score:5m", src_namespace="my-ns", src_pod="my-pod"}
 ```
 
@@ -152,9 +158,9 @@ topk(5, sum by(src_namespace, src_pod, dst_namespace, dst_workload) (
 )
 ```
 
-## 합성 검증 시나리오
+## 검증
 
-본 PR 머지 전에 4종 합성 시나리오를 dev 클러스터에서 실행해 각 cause score가 의도된 우세 패턴을 나타내는지 확인했다. 시나리오는 수동 절차이며 #52 (injector) 머지 후 자동화로 흡수 예정이다.
+4종 합성 시나리오를 dev 클러스터에서 실행해 각 cause score가 의도된 우세 패턴을 나타내는지 확인했다. 아래는 그때 쓴 수동 절차다. CPU, 메모리, 네트워크 부하는 workload-injector Job (`test/injector-examples/`)의 `cpu`, `memory`, `network` kind로도 인가할 수 있다 (#52). host stall 시나리오는 injector로 재현되지 않는다.
 
 ### CPU 부하 시나리오
 
@@ -172,6 +178,6 @@ GPU stress workload Pod에서 `stress-ng --vm 1 --vm-bytes <limit의 95%> --time
 
 GPU stress workload를 의도적으로 저주파 launch 패턴 (예: `python -c "import torch; while True: torch.zeros(10).cuda(); time.sleep(1)"`) 으로 변경해 kernel launch rate를 baseline 10 hz 아래 1 hz로 떨어뜨린다. 검증: `pod:host_compute_stall_score:5m` 이 0.7 이상. dev 측정 결과: host_compute_stall 0.88, 기타 score baseline.
 
-### PCIe 포화 시나리오 (deferred)
+### PCIe 포화 시나리오 (미검증)
 
-`nvbandwidth` 또는 반복 `cudaMemcpy` 합성은 PCIe 포화를 만들지만 dev 클러스터의 single-GPU 환경에서 일관된 재현이 어렵다. multi-GPU 노드에서의 실 워크로드 (NCCL all-reduce 등) 측정으로 follow-up 이슈에서 다룬다.
+`nvbandwidth` 또는 반복 `cudaMemcpy` 합성은 PCIe 포화를 만들지만 dev 클러스터의 single-GPU 환경에서 일관된 재현이 어려워 검증하지 않았다. 이 시나리오의 검증에는 multi-GPU 노드의 실 워크로드 (NCCL all-reduce 등)가 필요하다.

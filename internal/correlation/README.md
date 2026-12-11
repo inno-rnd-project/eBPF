@@ -15,15 +15,25 @@
 
 ## 기본 입력 메트릭
 
-`DefaultConfig`가 zero-config 호출에서 사용하는 7개 query는 다음과 같다. 본 시리즈의 #47 / #48 / #49에서 도입된 recording rule을 직접 참조하며 모두 (node, src_namespace, src_pod, src_pod_uid) 라벨을 보유해 EnumeratePairs 의 Pod 페어 schema 와 정합한다.
+`DefaultConfig`의 `DefaultMetrics`가 zero-config 호출에서 사용하는 pod 단위 query는 다음과 같다 (`config.go`). suspect (cause score)와 victim (간섭의 결과 신호) 두 부류이며, `EnumeratePairs`는 `(node, src_namespace, src_pod, src_pod_uid)` 라벨로 pod를 식별한다.
+
+suspect query는 다음과 같다.
 
 - pod 단위 cause score 5종: `pod:cpu_throttle_score:5m`, `pod:memory_pressure_score:5m`, `pod:network_throughput_score:5m`, `pod:network_retrans_score:5m`, `pod:host_compute_stall_score:5m`
 - pod 단위 GPU 메모리 비율 (gpu_uuid / gpu_index 라벨을 pod 단위로 집계해 normalize): `avg by(node, src_namespace, src_pod, src_pod_uid) (pod:gpu_memory_utilization_ratio:5m)`
-- pod 단위 latency p99: `histogram_quantile(0.99, sum by(node, src_namespace, src_pod, src_pod_uid, le) (rate(netobs_pod_stage_latency_labeled_seconds_bucket[5m])))`
 
-node-level 메트릭 (`node:gpu_idle:5m` 등) 은 namespace / pod 라벨이 없어 본 패키지의 Pod 페어 schema 와 불일치라 default 에서 제외된다. 운영자가 명시적으로 node × pod 분석이 필요하면 별도 도구 또는 future cross-level schema (follow-up) 를 사용한다.
+victim query는 신호 (`victim_signal`)별로 하나씩이다.
 
-운영자는 `-extra-metric` flag로 추가 query를 등록 가능하다. 본 7종이 cluster의 PrometheusRule (`deploy/gpuobs/base/prometheus-rule-*.yaml`) 에 deploy되어 있어야 fetcher가 데이터를 받는다.
+- `latency`: `histogram_quantile(0.99, sum by(node, src_namespace, src_pod, src_pod_uid, le) (rate(netobs_pod_stage_latency_labeled_seconds_bucket[5m])))`
+- `throughput`: `sum by(node, src_namespace, src_pod, src_pod_uid) (rate(netobs_pod_bytes_total{direction="egress",layer="nic"}[5m]))` (#150)
+- `error`: `sum by(node, src_namespace, src_pod) (rate(netobs_drop_events_flow_total[5m]))` (#150). `NETOBS_DROP_FLOW_ALLOW_NAMESPACES`에 등록된 namespace에서만 emit되므로 미설정 시 비어 있다
+- `gpu`: `avg by(node, src_namespace, src_pod, src_pod_uid) (pod:gpu_util_p95:5m)` (#174)
+
+`pod:cpu_throttle_score:5m`, `pod:memory_pressure_score:5m`, error victim query는 `src_pod_uid` 라벨이 없어 UID가 빈 값으로 처리된다.
+
+node-level 메트릭 (`node:gpu_idle:5m` 등)은 namespace / pod 라벨이 없어 pod 페어 입력에서 제외된다. node 단위 분석은 cross-node, service-impact, cross-level layer가 별도 입력 (`CrossNodeMetrics`, `ServiceImpactMetrics`)으로 수행하며 세 layer 모두 기본 활성이다.
+
+운영자는 `-extra-metric` flag로 query를 추가로 등록할 수 있다. 위 query가 참조하는 recording rule이 cluster의 PrometheusRule (`deploy/gpuobs/base/prometheus-rule-*.yaml`)로 deploy되어 있어야 fetcher가 데이터를 받는다.
 
 ## CLI 사용
 
@@ -66,17 +76,19 @@ cluster 외부에서 실행하려면 Prometheus 서비스에 접근 경로가 �
 
 ## 출력 schema
 
-CLI는 `[]CorrelationResult`를 indented JSON으로 stdout에 emit한다. 각 element 구조는 다음과 같다.
+CLI는 `[]CorrelationResult`를 indented JSON으로 stdout에 emit한다. 각 element의 주요 필드는 다음과 같다. 예시는 pod 페어 결과이며 아래 필드 설명에 적은 나머지 필드는 생략했다.
 
 ```json
 {
   "pair": {
     "src_namespace": "gpu-monitoring",
     "src_pod": "dcgm-dcgm-exporter-85bp8",
+    "src_pod_uid": "",
     "src_metric": "pod:cpu_throttle_score:5m",
     "dst_namespace": "ebpf-project",
     "dst_pod": "netobs-agent-5trsf",
-    "dst_metric": "pod:netobs_pod_stage_latency_p99:5m"
+    "dst_pod_uid": "<pod UID>",
+    "dst_metric": "histogram_quantile(0.99, sum by(node, src_namespace, src_pod, src_pod_uid, le) (rate(netobs_pod_stage_latency_labeled_seconds_bucket[5m])))"
   },
   "max_abs_signed_value": -0.1808,
   "max_abs_lag": 1,
@@ -88,12 +100,16 @@ CLI는 `[]CorrelationResult`를 indented JSON으로 stdout에 emit한다. 각 el
 
 필드 의미는 다음과 같다.
 
-- `pair`: 페어 정체성 8필드 (`src_namespace`, `src_pod`, `src_pod_uid`, `src_metric`, `dst_namespace`, `dst_pod`, `dst_pod_uid`, `dst_metric`). `src_pod_uid` / `dst_pod_uid` 는 입력 recording rule 이 본 라벨을 보존할 때만 채워진다. 본 시리즈 #49 의 cause score 는 cAdvisor `pod` / `namespace` 라벨에서 alias 만 만들어 UID 가 없으니 빈 문자열로 emit 된다. UID 보강은 별도 PrometheusRule 작업으로 분리
-- `max_abs_signed_value`: 채택 lag 의 부호 있는 Pearson 산출값 (-1 에서 1 사이). SelectTopN 방향 게이트 (#367) 가 부호를 읽는 필드로, lag 별 전체 map 이던 종전 `correlation_by_lag` 를 #406 에서 대체
+- `pair`: 페어 정체성 8필드 (`src_namespace`, `src_pod`, `src_pod_uid`, `src_metric`, `dst_namespace`, `dst_pod`, `dst_pod_uid`, `dst_metric`). `src_pod_uid` / `dst_pod_uid`는 입력 recording rule이 이 라벨을 보존할 때만 채워진다. `pod:cpu_throttle_score:5m`과 `pod:memory_pressure_score:5m`은 cAdvisor `pod` / `namespace` 라벨에서 alias만 만들어 UID가 없으므로 빈 문자열로 emit된다
+- `max_abs_signed_value`: 채택 lag의 부호 있는 Pearson 산출값 (-1에서 1 사이). SelectTopN 방향 게이트 (#367)가 부호를 읽는 필드로, lag별 전체 map이던 종전 `correlation_by_lag`를 대체한다 (#406)
 - `max_abs_lag`: 최대 절대값을 보인 lag step
 - `max_abs_value`: 최대 절대값 그 자체 (운영자가 "강한 상관"으로 거를 때 쓰는 일차 지표)
 - `sample_count`: NaN/Inf pairwise 제거 후 유효 표본 수
 - `status`: 산출 분류 (`ok` / `partial` / `skipped_low_samples` / `skipped_constant`)
+- `f_statistic`, `p_value`, `granger_ok`: Granger causality 산정 결과 (#69). `granger_ok`가 false면 두 값은 0이다
+- `impact_seconds`, `impact_ok`: latency victim 전용 effect size (#146)
+- `impact_magnitude`, `impact_magnitude_ok`, `impact_pvalue`, `impact_pvalue_ok`: victim 신호별 단위의 effect size와 그 유의성 (#175)
+- `node_pair`와 `is_cross_node`, `service_impact_pair`와 `is_service_impact`, `cross_level_pair`와 `is_cross_level`: cross-node, service-impact, cross-level layer 결과를 구분하는 필드. 해당 layer 결과에서는 이 필드에 페어 정보가 들어가고, `pair`는 모든 필드가 빈 문자열인 객체로 남는다
 
 `status`별 의미는 `types.go`의 const 주석을 참고한다.
 
@@ -113,7 +129,7 @@ fetch된 모든 `LabeledSeries`를 `node` 라벨로 그룹화한 뒤 같은 노�
 
 각 페어에 대해 `LagSteps` (기본 `[-1, 0, 1]`) 의 각 lag k마다 cross-correlation 관례에 따라 `corr(a[t], b[t+k])`를 산출한다. lag k가 양수면 a가 b를 k step 앞서는 propagation 관계 (예: CPU 부하 발생 후 GPU latency가 30s 뒤 올라가면 lag=+1에서 최대 상관) 다. 산출 수식은 Pearson 정의를 그대로 사용한다.
 
-```
+```text
               Σ (xi - mean(x)) · (yi - mean(y))
 corr(x, y) = ───────────────────────────────────────────
               √ ( Σ (xi - mean(x))² · Σ (yi - mean(y))² )
@@ -123,11 +139,13 @@ corr(x, y) = ──────────────────────�
 
 ### 4단계 최대 절대값 채택
 
-세 lag 결과 중 `|corr|`가 최대인 값을 `max_abs_value`로, 그 lag을 `max_abs_lag`으로, 그 lag의 유효 표본 수를 `sample_count`로 채택한다. 절대값 채택이라 양의 상관과 음의 상관 (anti-correlation) 을 동등하게 강한 신호로 본다. 모든 lag의 corr이 정확히 0이어도 첫 OK lag의 정보가 기록되어 `sample_count=0` / `max_abs_lag=0` 같은 schema 거짓말을 차단한다.
+세 lag 결과 중 `|corr|`가 최대인 값을 `max_abs_value`로, 그 lag을 `max_abs_lag`으로, 그 lag의 유효 표본 수를 `sample_count`로 채택한다. 이 단계는 절대값 채택이라 양의 상관과 음의 상관 (anti-correlation)을 동등하게 강한 신호로 본다. 부호는 5단계의 방향 게이트가 따로 본다. 모든 lag의 corr이 정확히 0이어도 첫 OK lag의 정보가 기록되어 `sample_count=0` / `max_abs_lag=0` 같은 schema 거짓말을 차단한다.
 
 ### 5단계 victim/suspect 정규화와 dimension 분류 (`topn.go`, exporter)
 
-페어 정확히 한쪽이 latency 메트릭인 경우만 noisy neighbor 모델 (suspect 자원 압박이 victim latency 손해를 일으킴) 에 부합한다고 보고 채택한다. `Src=non-latency suspect, Dst=latency victim` 방향 판정은 EnumeratePairs의 사전필터 (#406) 와 동일 함수 (`classifyVictimSignal`) 를 공유하며, SelectTopN 단계의 방향 가드는 방어적으로 유지된다. lag 부호도 자연스럽게 "suspect → victim" 인과 방향으로 정렬된다.
+페어의 정확히 한쪽이 victim 메트릭 (`latency`, `throughput`, `error`, `gpu` 신호)인 경우만 noisy neighbor 모델 (suspect 자원 압박이 victim 품질 저하를 일으킴)에 부합한다고 보고 채택한다. `Src=suspect, Dst=victim` 방향 판정은 EnumeratePairs의 사전필터 (#406)와 동일 함수 (`classifyVictimSignal`)를 공유하며, SelectTopN 단계의 방향 가드는 방어적으로 유지된다. lag 부호도 자연스럽게 "suspect → victim" 인과 방향으로 정렬된다.
+
+상관 부호도 본다 (#367). 채택 lag의 상관 부호가 victim 신호의 악화 방향과 맞는 페어만 남긴다. 값이 커질수록 나빠지는 `latency`와 `error`는 양의 상관만, 값이 작아질수록 나빠지는 `throughput`과 `gpu`는 음의 상관만 간섭 후보다.
 
 dimension 분류는 suspect metric query 문자열의 substring 매칭으로 결정한다. 더 구체적인 키워드가 먼저 매칭되도록 다음 순서로 평가한다.
 
@@ -141,7 +159,7 @@ dimension 분류는 suspect metric query 문자열의 substring 매칭으로 결
 
 ### 6단계 Top-N 선택 (`topn.go`, exporter)
 
-`(victim_namespace, victim_pod, victim_pod_uid, dimension)` 그룹별 `max_abs_value` 내림차순으로 정렬해 상위 `TOP_N` 개에 rank 1..N을 부여한다. 동률은 `(suspect_namespace, suspect_pod, suspect_pod_uid)` lexicographic 순서로 결정성을 보장하며 동일 입력에 대해 결과 순서가 항상 같다.
+`(victim_namespace, victim_pod, victim_pod_uid, victim_signal, dimension)` 그룹별 `max_abs_value` 내림차순으로 정렬해 상위 `TOP_N` 개에 rank 1..N을 부여한다. 동률은 `(suspect_namespace, suspect_pod, suspect_pod_uid)` lexicographic 순서로 결정성을 보장하며 동일 입력에 대해 결과 순서가 항상 같다.
 
 ### 가드와 fallback
 
@@ -155,7 +173,7 @@ dimension 분류는 suspect metric query 문자열의 substring 매칭으로 결
 
 ## 실 클러스터 24h 검증 결과
 
-본 PR 검증 시점 (dev cluster) 의 24시간 윈도우 산출 결과는 다음과 같다.
+라이브러리 도입 당시 검증 시점 (dev cluster)의 24시간 윈도우 산출 결과는 다음과 같다.
 
 - 총 산출 페어: 808
 - `status=ok`: 672건
@@ -169,26 +187,26 @@ dimension 분류는 suspect metric query 문자열의 substring 매칭으로 결
 
 ## 합성 시나리오 cross-validation
 
-`#49` docs의 합성 시나리오 (CPU stress, iperf3 네트워크 부하) 와 본 패키지 산출 결과의 일치성 검증은 다음 절차로 수행한다.
+[GPU 유휴 원인 진단 가이드](../../docs/correlation/diagnosis-gpu-idle.md)의 합성 시나리오 (CPU stress, iperf3 네트워크 부하)와 이 패키지 산출 결과의 일치성 검증은 다음 절차로 수행한다.
 
 - dev cluster에 stress-ng / iperf3 workload Pod을 5분 이상 가동
 - `kubectl port-forward`로 Prometheus 접근
 - `./bin/correlation-debug -window 10m -min-samples 10` 실행
 - 결과에서 부하 Pod의 `pod:cpu_throttle_score:5m` 또는 `pod:network_throughput_score:5m`과 인접 Pod의 latency 사이 `max_abs_value`가 0.5 이상으로 잡히는지 확인
 
-본 절차는 `#52` (injector) 머지 후 자동화로 흡수 예정이다.
+위 절차는 수동이다. 같은 종류의 부하는 workload-injector Job (`test/injector-examples/`)으로도 인가할 수 있다 (#52).
 
-## limitations
+## 한계
 
 - **lag 범위**: 기본 ±1 step (30s)만 산출. 더 긴 propagation delay는 `-lag-steps` flag로 확장 (예: `-3,-2,-1,0,1,2,3`)
-- **same-node 한정**: cross-node pair는 분석 의미가 모호하고 cardinality 위험이 커 본 PR에서 제외. 별도 follow-up에서 다룸
-- **N^2 cost**: 노드당 Pod 수가 많을수록 페어 수가 2차 증가. 50 Pod 노드에서 50 × 50 × 11 metric × 3 lag = 약 82k 산출. 1회성 CLI 실행은 수 초 내 완료되나 exporter 주기 실행 시 부담
+- **pod 페어는 same-node 한정**: pod 단위 페어는 같은 노드 안에서만 만든다. 노드 간 영향은 node 단위 cross-node interference layer가 따로 분석한다 ([cross-node-interference.md](../../docs/correlation/cross-node-interference.md))
+- **N^2 cost**: 노드당 pod 수가 많을수록 페어 수가 2차로 증가한다. pod 페어 수가 `PodMaxPairs` (기본 32768)를 넘으면 |corr| 상위 `PodMaxPairs`개 페어만 결과에 남기고(Granger, effect size 포함) 나머지는 버린다. 버린 페어 수는 `correlation_pairs_truncated_total{layer="pod"}`로 노출한다 (#406)
 - **Prometheus 인증**: kube-prometheus-stack default unauth in-cluster 가정. mTLS / OIDC 환경은 reverse proxy로 우회 필요
-- **단순 max 결합**: `pod:host_compute_stall_score:5m`의 max 결합 한계는 `#49`와 동일하게 follow-up에서 정밀화
+- **단순 max 결합**: `pod:host_compute_stall_score:5m`은 CUDA launch 부족과 GPU memory 포화 두 신호의 단순 max라 두 신호가 동시에 높을 때 어느 쪽인지 구분되지 않는다
 
 ## correlation-exporter
 
-`cmd/correlation-exporter` 는 본 라이브러리를 reuse 하는 long-running Deployment 다. `RECONCILE_INTERVAL` cadence 로 `Correlate(ctx, time.Now())` 를 호출하고 `SelectTopN` 으로 Top-N noisy neighbor 페어를 추출해 두 Prometheus gauge 로 노출한다.
+`cmd/correlation-exporter` 는 본 라이브러리를 reuse 하는 long-running Deployment 다. `RECONCILE_INTERVAL` cadence 로 `Correlate(ctx, time.Now())` 를 호출하고 `SelectTopN`으로 Top-N noisy neighbor 페어를 추출해 Prometheus 메트릭과 REST API (`/api/v1/*`)로 노출한다. 전체 환경 변수와 flag, 기본값은 루트 [README.md](../../README.md#correlation-exporter)의 Configuration 표에 있다.
 
 ### 설치
 
@@ -209,28 +227,46 @@ make deploy-correlation-prod
 
 배포 직후 `/readyz` 는 첫 reconcile 이 성공할 때까지 503 을 반환한다. 그동안 ServiceMonitor 가 endpoint 를 not ready 로 보고 scrape 가 건너뛰어 stale 0 값이 emit 되지 않는다. cluster Prometheus 가 정상이면 첫 reconcile 은 통상 수 초 내 완료되며 그 후 readyz 가 200 으로 전환된다. `kubectl logs` 의 `reconcile ok: ...` 로그로 진행 상태를 확인 가능하다.
 
-### 노출 메트릭
+### 메트릭 카탈로그
 
-`correlation-exporter` 가 `/metrics` 에서 emit 하는 series 는 다음과 같다.
+`correlation-exporter`가 `/metrics`에서 emit하는 series는 다음과 같다. 먼저 pod 단위 noisy neighbor 계열이다.
 
-- `correlation_noisy_neighbor_score{victim_namespace, victim_pod, victim_pod_uid, suspect_namespace, suspect_pod, suspect_pod_uid, resource_dimension, rank}`: Pearson 상관계수 최대 절대값. 0 ~ 1 사이.
-- `correlation_noisy_neighbor_lag_seconds{...동일 라벨...}`: 최대 절대값이 잡힌 lag 의 초 단위 환산. 양수면 suspect 가 victim latency 를 선행하는 인과 방향.
-- `correlation_noisy_neighbor_gone_pod_last_seen_timestamp_seconds{...동일 라벨...}`: suspect나 victim pod가 분석 시점에 `kube_pod_info`에서 사라진 페어에만 emit되는 그 pod의 마지막 확인 시각(unix 초). 값은 사라진 쪽 중 가장 이른 시각이고(창 안에서 확인된 적이 없으면 창 시작) 정상 상태에서는 시리즈가 없다.
-- `correlation_reconcile_duration_seconds`: 마지막 reconcile cycle 의 walltime.
-- `correlation_reconcile_pairs_total`: `Correlate` 산출 페어의 누적 합계.
-- `correlation_reconcile_neighbors_total`: `SelectTopN` 채택 후 emit 된 noisy neighbor 엔트리의 누적 합계.
-- `correlation_reconcile_skipped_total{reason}`: skip 된 페어의 누적 합계. reason 은 `low_samples` 또는 `constant`.
-- `correlation_reconcile_partial_total`: 일부 query 가 데이터를 만들지 못한 cycle 의 누적. `metrics_observed < metrics_expected` 인 cycle 마다 증가.
-- `correlation_reconcile_metrics_expected`: 마지막 cycle 의 DefaultMetrics + ExtraMetrics 총 query 수.
-- `correlation_reconcile_metrics_observed`: 마지막 cycle 의 결과에 등장한 distinct src/dst metric 수. expected 와 같지 않으면 일부 query 가 데이터를 만들지 못한 상태.
-- `correlation_reconcile_last_success_timestamp_seconds`: 마지막 성공 reconcile 의 epoch.
-- `correlation_reconcile_errors_total`: 누적 reconcile 에러 수.
+- `correlation_noisy_neighbor_score{victim_namespace, victim_pod, victim_pod_uid, victim_signal, suspect_namespace, suspect_pod, suspect_pod_uid, resource_dimension, rank}`: Pearson 상관계수 최대 절대값. 0 ~ 1 사이
+- `correlation_noisy_neighbor_lag_seconds{...동일 라벨...}`: 최대 절대값이 잡힌 lag 의 초 단위 환산. 양수면 suspect가 victim 신호보다 앞서는 방향
+- `correlation_noisy_neighbor_pvalue{...동일 라벨...}`: Granger causality p-value. Granger 검정이 성립한 페어에만 emit된다. 산정식은 [granger-causality.md](../../docs/correlation/granger-causality.md)에 있다
+- `correlation_noisy_neighbor_impact_seconds{...동일 라벨...}`, `correlation_noisy_neighbor_impact_magnitude{...동일 라벨...}`, `correlation_noisy_neighbor_impact_pvalue{...동일 라벨...}`: effect size와 그 유의성. 산정에 성공한 페어에만 emit된다. 설명은 [effect-size.md](../../docs/correlation/effect-size.md)에 있다
+- `correlation_noisy_neighbor_causal_strength{...동일 라벨...}`: Pearson 강도 (0.5), Granger 유의성 (0.3), effect size 유의성 (0.2)을 가중합한 0 ~ 1 통합 인과강도 (#176)
+- `correlation_noisy_neighbor_gone_pod_last_seen_timestamp_seconds{...동일 라벨...}`: suspect나 victim pod가 분석 시점에 `kube_pod_info`에서 사라진 페어에만 emit되는 그 pod의 마지막 확인 시각(unix 초). 값은 사라진 쪽 중 가장 이른 시각이고(창 안에서 확인된 적이 없으면 창 시작) 정상 상태에서는 시리즈가 없다
+- `correlation_dominant_dimension{victim_namespace, victim_pod, victim_pod_uid, dimension}`: victim 단위 dominant dimension (#69)
 
-`resource_dimension` 라벨 값은 `cpu`, `memory`, `network`, `gpu` 네 가지다. 이슈 원안의 `disk_io` 는 본 시리즈가 disk 차원 cause score 를 도입하지 않아 제외되며 latency 는 dimension 이 아니라 victim 식별 기준이므로 라벨 값으로 두지 않는다. `rank` 라벨은 1 부터 `TOP_N` (기본 10) 까지로 제한된다.
+다른 layer와 영향 그래프의 메트릭이다.
+
+- `correlation_cross_node_score{victim_node, suspect_node, dimension}`: cross-node interference layer의 score (#84)
+- `correlation_service_impact_score{victim_namespace, victim_workload, suspect_node, dimension}`: service-impact layer의 score (#148)
+- `correlation_cross_level_score{node, pod_namespace, pod, direction, dimension}`: cross-level layer의 score. `direction`은 `node_to_pod` 또는 `pod_to_node`다 (#149)
+- `correlation_impact_graph_node_degree{namespace, pod, pod_uid, direction}`: 영향 전파 그래프 정점의 차수. `direction`은 `out` 또는 `in`이다 (#151)
+- `correlation_impact_root_reach{namespace, pod, pod_uid}`: 근원 suspect에서 도달 가능한 victim 수 (#151)
+
+exporter 자신의 self-health 메트릭이다.
+
+- `correlation_snapshot_age_seconds`: 마지막 reconcile snapshot의 나이(초) (#405)
+- `correlation_fetch_errors_total{query}`: query별 fetch 실패 누적 (#405)
+- `correlation_pairs_truncated_total{layer}`: layer별 페어 상한으로 잘려 나간 페어 수의 누적 (#406)
+- `correlation_reconcile_duration_seconds`: 마지막 reconcile cycle 의 walltime
+- `correlation_reconcile_pairs_total`: `Correlate` 산출 페어의 누적 합계
+- `correlation_reconcile_neighbors_total`: `SelectTopN` 채택 후 emit 된 noisy neighbor 엔트리의 누적 합계
+- `correlation_reconcile_skipped_total{reason}`: skip 된 페어의 누적 합계. reason 은 `low_samples` 또는 `constant`
+- `correlation_reconcile_partial_total`: 일부 query의 fetch가 실패한 cycle의 누적 (#405)
+- `correlation_reconcile_metrics_expected`: 마지막 cycle이 fetch를 시도한 활성 query 수. 활성 layer의 입력을 중복 없이 합친 `PlannedQueries` 기준이다
+- `correlation_reconcile_metrics_observed`: 마지막 cycle에서 fetch에 성공한 query 수. expected와 다르면 그 차이만큼 fetch 실패가 있었던 상태다 (결과가 정상적으로 빈 query는 성공으로 센다)
+- `correlation_reconcile_last_success_timestamp_seconds`: fetch 실패가 0건인 마지막 reconcile의 epoch (#405)
+- `correlation_reconcile_errors_total`: 누적 reconcile 에러 수
+
+`resource_dimension` 라벨 값은 `cpu`, `memory`, `network`, `gpu` 네 가지다. disk 차원 cause score가 없어 `disk_io`는 값에 없다. `victim_signal` 라벨 값은 `latency`, `throughput`, `error`, `gpu` 네 가지이며 victim 신호의 종류를 나타낸다. `rank` 라벨은 1부터 `TOP_N` (기본 10)까지로 제한된다.
 
 ### 카디널리티 분석
 
-noisy_neighbor 계열은 동일한 라벨 셋으로 score gauge 와 lag gauge 두 종이 emit 되므로 victim 1000 pod × dimension 4 × rank 10 × metric 2 = 80,000 series 가 상한이다. self-health 메트릭 9 종을 더해도 80,009 series 로 단일 Prometheus 인스턴스가 처리하기에 안전한 규모다. `TOP_N` 의 binary-side 상한은 100 으로 가드되어 운영자가 의도치 않게 series 폭주를 일으킬 수 없다.
+noisy_neighbor 계열 gauge는 모두 같은 라벨 셋을 쓴다. gauge 하나의 시리즈 상한은 victim pod 수 × `victim_signal` 4 × dimension 4 × rank `TOP_N`이다. 예를 들어 victim 1000 pod, `TOP_N` 10이면 gauge 하나당 최대 160,000 series다. p-value와 effect size 계열 gauge는 산정에 성공한 페어에만 emit되므로 score보다 적거나 같다. `TOP_N`의 binary-side 상한은 100으로 가드되어 운영자가 의도치 않게 series 폭주를 일으킬 수 없다.
 
 ### 메트릭 확인 명령
 
@@ -260,12 +296,12 @@ kubectl exec -n monitoring $PROM_POD -c prometheus -- \
   wget -qO- 'http://localhost:9090/api/v1/query?query=correlation_reconcile_pairs_total' | jq
 ```
 
-#### 2. Grafana 대시보드
+#### 2. Grafana dashboard
 
-본 시리즈에 추가된 `correlation noisy neighbor` (uid `correlation-overview`) 대시보드를 사용한다.
+`correlation noisy neighbor` (uid `correlation-overview`) dashboard를 사용한다.
 
 - `kubectl port-forward -n monitoring svc/kube-prometheus-stack-grafana 3000:80` 후 브라우저에서 `localhost:3000` 접속
-- `correlation noisy neighbor` 대시보드 열기
+- `correlation noisy neighbor` dashboard 열기
 - variable `Victim namespace`, `Victim pod`, `Dimension` 으로 drill down
 - 테이블의 `score` 컬럼이 0.85 이상 빨강, 0.7 이상 주황, 0.5 이상 노랑 임계로 표시되어 강한 페어를 한 눈에 식별 가능
 
@@ -289,7 +325,7 @@ kubectl exec -n monitoring $PROM_POD -c prometheus -- \
 
 #### 결과가 비어 있을 때
 
-`MIN_SAMPLES=60` 과 `WINDOW=30m` (step 30s) 가드로 페어가 30 분 미만 운영되면 `correlation_reconcile_skipped_total{reason="low_samples"}` 로 분류되어 score 메트릭이 emit 되지 않는다. dev 검증에서 빠른 결과 확인이 필요하면 다음과 같이 임시로 `MIN_SAMPLES` 를 낮춘다 (검증 후 원복).
+`MIN_SAMPLES=60` (step 30s) 가드 때문에 base 설정 (`WINDOW=1h`)과 dev overlay (`WINDOW=30m`) 모두에서 페어가 30분 미만 운영되면 `correlation_reconcile_skipped_total{reason="low_samples"}` 로 분류되어 score 메트릭이 emit 되지 않는다. dev 검증에서 빠른 결과 확인이 필요하면 다음과 같이 임시로 `MIN_SAMPLES` 를 낮춘다 (검증 후 원복).
 
 ```sh
 kubectl patch configmap -n ebpf-project correlation-exporter \
@@ -301,10 +337,10 @@ kubectl rollout restart deployment -n ebpf-project correlation-exporter
 
 #### CorrelationStrongNoisyNeighbor
 
-특정 victim Pod 의 latency 가 한 suspect Pod 의 자원 변동과 max |corr| 0.85 이상으로 10 분 지속 동조한 상태다. 다음 순서로 대응한다.
+특정 victim pod의 victim 신호(latency, throughput, error, gpu 중 하나)가 한 suspect pod의 자원 변동과 max |corr| 0.85 초과로 10분 지속 동조하고, 같은 페어에 인과 증거 (`correlation_noisy_neighbor_causal_strength > 0.6` 또는 `correlation_noisy_neighbor_pvalue < 0.05`)가 있는 상태다 (#366). 다음 순서로 대응한다.
 
 - alert label 의 `victim_namespace/victim_pod` 와 `suspect_namespace/suspect_pod`, `resource_dimension` 을 확인
-- Grafana `correlation-overview` 대시보드에서 두 라벨로 drill down 해 lag_seconds 방향 (양수면 suspect 가 victim 을 선행) 을 점검
+- Grafana `correlation-overview` dashboard에서 두 라벨로 drill down 해 lag_seconds 방향 (양수면 suspect가 victim보다 앞섬) 을 점검
 - 원본 시계열은 `kubectl port-forward` 로 Prometheus 에 접근해 `pod:<dimension>_score:5m{src_pod="<suspect>"}` 와 victim latency p99 를 같은 1 시간 윈도우로 비교
 - 본 패키지의 1 회성 재현은 `./bin/correlation-debug -window 1h -extra-metric 'pod:<dimension>_score:5m{src_pod="<suspect>"}'` 형태로 수행
 

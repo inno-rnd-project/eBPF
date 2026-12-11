@@ -25,7 +25,7 @@
 2. 이벤트당 µs
    - `5분 동안 누적 CPU 시간` 을 같은 구간의 `gpuobs_cuda_kernel_launches_total` 증가량으로 나눔
    - PromQL: `sum(increase(gpuobs_cuda_kernel_launches_total[5m]))`
-   - 주의: `gpuobs_cuda_h2d_bytes_total` / `_d2h_bytes_total` / `_dtod_bytes_total` / `_unknown_dir_bytes_total` 같은 `*_bytes_total` 메트릭은 이벤트마다 bytes 값이 가변이라 increase 자체로는 이벤트 수 분모로 환산할 수 없다. memcpy heavy 워크로드에서 정확한 이벤트당 비용을 산출하려면 별도 events 카운터 노출이 선행되어야 한다 (현재 미노출, follow-up). 본 문서의 모든 결과는 dispatch 가 emit 하는 이벤트 종류 비율이 kernel launch 에 압도적으로 치우친 PyTorch ResNet50 워크로드 한정 추정치다
+   - 주의: `gpuobs_cuda_h2d_bytes_total` / `_d2h_bytes_total` / `_dtod_bytes_total` / `_unknown_dir_bytes_total` 같은 `*_bytes_total` 메트릭은 이벤트마다 bytes 값이 가변이라 increase 자체로는 이벤트 수 분모로 환산할 수 없다. memcpy heavy 워크로드에서 정확한 이벤트당 비용을 산출하려면 별도 events 카운터 노출이 선행되어야 한다 (현재 미노출). 본 문서의 모든 결과는 dispatch 가 emit 하는 이벤트 종류 비율이 kernel launch 에 압도적으로 치우친 PyTorch ResNet50 워크로드 한정 추정치다
 3. ringbuf drop 검사
    - `gpuobs_cuda_events_lost_total` 의 5분 increase 가 0 이어야 결과가 유효
 
@@ -50,7 +50,7 @@ baseline 대비 uprobe enabled 의 추가 CPU 사용이 **30 mCPU 미만** 이�
 
 ### 시점 B: uprobe enabled (PR #39 머지 시점, v0.3.4)
 
-본 문서 작성 시점의 main 브랜치 코드. 캐시 미도입 상태 (2026-05-07).
+PR #39 머지 시점의 main 브랜치 코드로, 캐시 미도입 상태다 (2026-05-07).
 
 | 항목 | 값 |
 |---|---|
@@ -61,7 +61,7 @@ baseline 대비 uprobe enabled 의 추가 CPU 사용이 **30 mCPU 미만** 이�
 | events_lost delta | 0 (ringbuf drop 없음, 결과 유효) |
 | 비고 | 27 K Hz launch rate 에서 dispatch hot path 의 `kube.Resolver.ResolvePID` 가 매 이벤트 cgroup parse 를 발생시켜 추가 CPU 가 거의 1 코어 수준에 근접한다 |
 
-### 시점 C: cache enabled (본 PR 도입 후, v0.3.5)
+### 시점 C: cache enabled (캐시 도입 후, v0.3.5)
 
 NVML refresh 사이클에서 active PID 를 일괄 적재하고 dispatch 가 lazy fill 로 보완하는 podMap
 캐시가 활성화된 상태. 동일 PyTorch ResNet50 워크로드를 5분간 측정한 값이다 (2026-05-07).
@@ -107,7 +107,7 @@ baseline (3.2 mCPU) 대비 uprobe enabled 의 추가 사용은 **+737 mCPU** 로
 
 baseline 대비 추가 사용량이 시점 B 의 +737 mCPU 에서 +181 mCPU 로 **75.5% 감소**했다. 이슈
 #32 의 50% 감소 수용 조건을 정량 충족하며, 매 이벤트의 cgroup read + parse 비용이 캐시 lookup
-한 번으로 흡수되는 본 PR 의 핵심 의도가 실측으로 입증되었다. events_lost 도 측정 구간 내내 0
+한 번으로 흡수된다는 캐시 도입의 핵심 의도가 실측으로 입증되었다. events_lost 도 측정 구간 내내 0
 이라 결과의 유효성이 확인된다.
 
 마이크로벤치 결과 CacheHit 경로 75 ns/op 와 blocking-syscall 모델의 CacheMiss 경로 수백 µs/op 사이의 절대 차이는 캐시 자료구조 자체의 비용이 무시할 수준이라는 것을 보여주는 보조 데이터다. CacheMiss 의 절대값은 time.Sleep 의 OS 스케줄러 그라뉼러리티 영향으로 실제 cgroup parse 비용 (~30 µs) 보다 크고 실측마다 변동이 있지만, 의미 있는 결론은 위 시점 B / C 의 실측 mCPU 차이로부터 나오며 두 데이터가 같은 방향을 가리킨다 (캐시 도입이 hot path 비용을 흡수). PyTorch ResNet50 워크로드의 27 K Hz 이벤트 흐름에서 신규 PID 등장은 NVML refresh 사이의 일부 이벤트로 한정되어, 운영 평균은 CacheHit 비용에 매우 가깝게 수렴한다.

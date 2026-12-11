@@ -1,15 +1,17 @@
 # 간섭 영향 크기 (effect size) 운영 가이드
 
-`correlation_noisy_neighbor_impact_seconds` 메트릭으로 noisy neighbor 간섭의 절대 영향 크기를 victim latency와 동일 단위(seconds)로 노출하는 운영 가이드다. 본 도구는 #146에서 도입되었으며 Pearson 상관계수(`correlation_noisy_neighbor_score`)가 "victim latency와 얼마나 동조하는가"의 강도만 보던 한계를 "압박이 victim을 실제로 얼마나 느리게 만들었는가"의 크기로 보완한다.
+`correlation_noisy_neighbor_impact_seconds` 메트릭으로 noisy neighbor 간섭의 절대 영향 크기를 victim latency와 동일 단위(seconds)로 노출하는 운영 가이드다. Pearson 상관계수(`correlation_noisy_neighbor_score`)는 "victim latency와 얼마나 동조하는가"의 강도만 보여 주므로, 이 메트릭이 "압박이 victim을 실제로 얼마나 느리게 만들었는가"의 크기로 보완한다 (#146).
 
 ## 메트릭 카탈로그
 
-- `correlation_noisy_neighbor_impact_seconds{victim_namespace, victim_pod, victim_pod_uid, suspect_namespace, suspect_pod, suspect_pod_uid, resource_dimension, rank}` gauge. suspect 압박 구간과 비압박 구간의 victim latency 차이(seconds). score와 동일한 8개 라벨 셋을 공유한다
-- `/api/v1/noisy-neighbor` 응답의 각 항목에 `impact_seconds`와 `impact_ok` 필드로 함께 노출된다
+- `correlation_noisy_neighbor_impact_seconds{victim_namespace, victim_pod, victim_pod_uid, victim_signal, suspect_namespace, suspect_pod, suspect_pod_uid, resource_dimension, rank}` gauge. suspect 압박 구간과 비압박 구간의 victim latency 차이(seconds). score와 같은 라벨 셋을 공유하며 `victim_signal="latency"`인 페어에만 emit된다
+- `correlation_noisy_neighbor_impact_magnitude{...동일 라벨...}` gauge. 같은 차분을 victim 신호별 단위로 노출한다 (`victim_signal`이 `latency`면 seconds 증가, `throughput`이면 bytes/s 감소, `error`면 drops/s 증가, `gpu`면 util 감소). latency 외 신호의 영향 크기는 이 메트릭으로 본다 (#175)
+- `correlation_noisy_neighbor_impact_pvalue{...동일 라벨...}` gauge. 두 구간 평균 차이의 Welch t-test p-value (#175)
+- `/api/v1/noisy-neighbor` 응답의 각 항목에 `impact_seconds`와 `impact_ok` 필드로 함께 노출된다. `impact_magnitude`, `impact_pvalue`도 같은 항목에 실린다
 
 ## effect size 산정식
 
-suspect 시계열 x와 victim latency 시계열 y에 대해 다음 차분으로 산정한다.
+suspect 시계열 x와 victim latency 시계열 y에 대해 다음 차분으로 산정한다. 두 시계열은 Pearson이 선택한 lag만큼 먼저 정렬하며 (#363), 선택된 lag가 음수 (victim이 suspect보다 앞섬)인 페어는 산정하지 않는다 (#440).
 
 - x의 중앙값(median)을 임계로 두 구간으로 나눈다. `x > median`인 timestamp의 y를 high(압박) 구간, 나머지를 low(비압박) 구간으로 본다
 - `impact = mean(y | high) - mean(y | low)`
@@ -37,5 +39,5 @@ score와 impact는 독립 지표라 운영자가 우선순위 판단에 함께 �
 
 ## 비목표
 
-- AI 기반 영향 예측 모델 도입은 본 가이드 범위 밖이다
-- cross-node interference layer의 effect size 산정은 본 도구 범위 밖이며 별도 follow-up으로 다룬다
+- AI 기반 영향 예측 모델 도입
+- cross-node interference layer의 effect size 산정 (effect size는 pod 페어에만 산정한다)

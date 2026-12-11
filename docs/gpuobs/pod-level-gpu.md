@@ -1,10 +1,10 @@
-# Pod-level GPU utilization 운영 가이드 (#104)
+# Pod-level GPU utilization 운영 가이드
 
-본 문서는 gpuobs-agent 가 #104 에서 도입한 Pod-level GPU compute utilization 메트릭 (`gpuobs_pod_utilization_percent`) 의 운영적 의미와 환경별 동작, 그리고 troubleshooting 절차를 정리한다. 기존 device-level (`gpuobs_device_utilization_percent`) 와 Pod-level 메모리 (`gpuobs_pod_memory_used_bytes`) 가 정상 동작 중인 환경을 전제한다.
+이 문서는 gpuobs-agent의 Pod-level GPU compute utilization 메트릭 (`gpuobs_pod_utilization_percent`)의 운영적 의미, 환경별 동작, 문제 해결 절차를 정리한다 (#104). 기존 device-level (`gpuobs_device_utilization_percent`) 와 Pod-level 메모리 (`gpuobs_pod_memory_used_bytes`) 가 정상 동작 중인 환경을 전제한다.
 
-## 신규 메트릭 셋
+## 메트릭 카탈로그
 
-본 이슈로 추가된 메트릭은 5종이다.
+Pod-level GPU utilization과 관련된 메트릭 4종과 recording rule 1종이다.
 
 - `gpuobs_pod_utilization_percent{node, src_namespace, src_pod, src_pod_uid, gpu_uuid, gpu_index}`: Pod 단위 GPU compute utilization (0-100). NVML `DeviceGetProcessUtilization` 결과를 cgroup 기반 PID 매핑으로 (Pod, GPU) 단위 합산 (100 cap) 한 값. 라벨 셋은 기존 `gpuobs_pod_memory_used_bytes` 와 정합 유지되어 PromQL join 호환.
 - `gpuobs_pod_mig_utilization_percent{..., mig_uuid, gi_id}`: MIG 활성 환경 한정의 instance 단위 Pod utilization. `mig_uuid` 와 `gi_id` (GPU Instance ID) 라벨이 추가 부착되어 동일 device 내 instance 간 분리. parent device 의 MIG mode 가 `enabled` 일 때만 시리즈가 생긴다.
@@ -45,7 +45,7 @@ Kubernetes 노드에서는 nvidia-device-plugin 의 MIG strategy 설정도 필�
 
 ## dev cluster (RTX 3090) 의 graceful degradation 동작
 
-dev cluster 의 RTX 3090 단일 GPU 는 MIG 미지원이라 본 PR 의 검증은 graceful degradation 경로만 cover 한다.
+dev cluster 의 RTX 3090 단일 GPU 는 MIG 미지원이라 dev cluster 검증은 graceful degradation 경로만 cover한다.
 
 - `gpuobs_mig_mode{mode="unsupported"} == 1`: 1 시리즈 발행, 다른 mode 라벨은 0.
 - `gpuobs_mps_active == 0`: MPS daemon 미실행 환경.
@@ -53,7 +53,7 @@ dev cluster 의 RTX 3090 단일 GPU 는 MIG 미지원이라 본 PR 의 검증은
 - `gpuobs_pod_mig_utilization_percent`: 시리즈 자체가 생기지 않음 (MIG 미활성).
 - `pod:gpu_util_p95:5m`: workload 가 5분 이상 가동되면 산출 시작.
 
-## 카디널리티 통제
+## 카디널리티 분석
 
 신규 util 메트릭은 라벨 6-8종이라 클러스터 규모가 클 때 카디널리티 폭증 위험이 있다. 다음 env 와 flag 로 발행 범위를 좁힐 수 있다.
 
@@ -62,17 +62,17 @@ dev cluster 의 RTX 3090 단일 GPU 는 MIG 미지원이라 본 PR 의 검증은
 
 두 layer 는 독립적이라 PodMetricsEnabled 활성 + allow-list 부분 적용 조합이 정상 동작한다.
 
-## Troubleshooting
+## 문제 해결
 
 - 메트릭 미emit 인 경우 우선 `gpuobs_mig_mode` 시리즈가 노출되는지 확인. 시리즈 부재면 nvml init 실패 가능성이 크고 (`/var/log` 또는 Pod log 에서 `gpuobs: nvml init` 검색), 시리즈가 있는데 `gpuobs_pod_utilization_percent` 만 빈 경우 active CUDA workload 부재 또는 allow-list 미매칭 확인.
 - `gpuobs_mig_mode{mode="unsupported"}` 가 데이터센터 GPU (A100/H100) 에서 노출되는 경우 MIG 미활성 상태이거나 driver 가 MIG capable 모드로 로드되지 않은 경우. `nvidia-smi -q | grep -A 2 MIG` 로 capability 확인 후 위 절차로 활성화.
 - `gpuobs_cuda_pid_multi_gpu_count > 0` 일 때 `gpuobs_pod_utilization_percent` 값이 흔들리는 경우 nn.DataParallel 또는 model parallelism workload 가 단일 process 로 multi-GPU 점유 중인 신호. MIG 분할 환경에서는 process 가 단일 instance 에 bind 되어 본 문제 자연 해소.
-- `gpuobs_mps_active == 1` 환경에서 절대 수치 해석을 피하고 추세 비교만 활용. MPS 분할 정밀화는 본 이슈 비목표.
-- time-slicing (nvidia-device-plugin `sharing.timeSlicing`) 환경의 Pod util 은 NVML sampling window 가 time-slice 경계와 정렬 보장이 없어 정확한 wall-clock 분할이 안 된다. 본 환경의 정밀 측정도 본 이슈 비목표.
+- `gpuobs_mps_active == 1` 환경에서는 절대 수치로 해석하지 않고 추세 비교에만 쓴다. MPS 분할 정밀화는 지원하지 않는다
+- time-slicing (nvidia-device-plugin `sharing.timeSlicing`) 환경의 Pod util 은 NVML sampling window 가 time-slice 경계와 정렬 보장이 없어 정확한 wall-clock 분할이 안 된다. 이 환경의 정밀 측정도 지원하지 않는다.
 
-## victim 차원 cause 셋 비대칭 (#408)
+## victim 차원 cause 셋 비대칭
 
-idle cause 판정의 cause 셋은 차원마다 다르다. cluster/node 차원은 9종이고 victim(pod) 차원은 6종이다.
+idle cause 판정의 cause 셋은 차원마다 다르다 (#408). cluster/node 차원은 9종이고 victim(pod) 차원은 6종이다. cluster/node 차원의 cause 목록은 [GPU 유휴 dominant cause 운영 가이드](../observability/gpu-idle-dominant-cause.md)를 기준으로 한다.
 
 - victim 차원이 갖는 cause: `cpu_throttle`, `memory_pressure`, `network_pressure`, `host_compute_stall`, `cgroup_contention`, `pcie_saturation`
 - victim 차원이 갖지 않는 cause: `dcgm_pcie_replay`, `nccl_collective_stall`, `thermal`
@@ -81,6 +81,6 @@ device 계열 3종은 node/device 단위 신호라 pod attribution 근거가 없
 
 - cluster/node dominant 가 `thermal` 같은 device cause 일 때 victim dominant 는 그 cause 를 구조적으로 지목할 수 없으므로, victim dominant 만 보고 원인을 확정하지 말고 cluster/node dominant 를 함께 본다
 - pcie broadcast 필터는 GPU 프로세스 존재 기준이다 (`gpuobs_pod_memory_used_bytes` 는 NVML running-process 순회로 만들어진다). 워크로드 프로세스가 죽어 GPU 가 유휴인 경우는 victim attribution 이 비므로 그 상황의 원인 해석은 cluster/node 차원이 담당한다. GPU 할당 기준 필터 (`kube_pod_container_resource_requests` 의 nvidia 리소스) 가 의미상 더 정확하나 이 클러스터에서 해당 시리즈가 수집되지 않아 쓸 수 없다
-- pcie cause 의 victim 집합은 다른 5종과 유도 경로가 달라 (pod score 직접 유도가 아닌 node score broadcast) GPU pod 가 없는 시간대에는 victim 목록에서 pcie 가 빠지고, 분모 (`pod:gpu_idle_cause_sum:5m`) 구성 변화로 나머지 cause 의 weight 가 상대적으로 커진다. PCIe 가 원인일 수 없는 상태의 정확한 반영이므로 결함이 아니나 대시보드 해석 시 인지한다
+- pcie cause 의 victim 집합은 다른 5종과 유도 경로가 달라 (pod score 직접 유도가 아닌 node score broadcast) GPU pod 가 없는 시간대에는 victim 목록에서 pcie 가 빠지고, 분모 (`pod:gpu_idle_cause_sum:5m`) 구성 변화로 나머지 cause 의 weight 가 상대적으로 커진다. PCIe 가 원인일 수 없는 상태의 정확한 반영이므로 결함이 아니나 dashboard 해석 시 인지한다
 - victim tie-breaker offset 목록에 없는 cause 는 `+ on(cause) group_left()` 매칭 실패로 dominant 후보에서 조용히 탈락한다. `pod:gpu_idle_cause_score:5m` 에 cause 를 추가하면 offset 목록과 `test/promtool/gpuobs-victim-cause-gating.test.yaml` 의 승리 가드를 함께 갱신한다
-- victim 차원에 device cause 3종을 추가하는 확장은 별도 판단 사안이다 (#408 비목표)
+- victim 차원에 device cause 3종을 추가하는 확장은 별도 판단 사안이다 (#408)
