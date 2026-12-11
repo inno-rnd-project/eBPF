@@ -1,6 +1,6 @@
 # pod 식별자 표현 규약
 
-이슈 #383의 pod 식별자 단일 규약이다. pod를 노출하는 응답의 표준은 `namespace`와 pod 이름의 분리 필드이며, 결합 표현(`ns/pod` 한 문자열)은 기본 식별자로 쓰지 않는다. 결합 표현이 이미 계약으로 존재하는 응답은 필드를 불변 유지하고 분리 필드를 additive로 병기한다(출력 호환). 프론트는 신규 소비에서 분리 필드를 쓰고 슬래시 파싱을 하지 않는다.
+pod 식별자 단일 규약이다(#383). pod를 노출하는 응답의 표준은 `namespace`와 pod 이름의 분리 필드이며, 결합 표현(`ns/pod` 한 문자열)은 기본 식별자로 쓰지 않는다. 결합 표현이 이미 계약으로 존재하는 응답은 필드를 불변 유지하고 분리 필드를 additive로 병기한다(출력 호환). 프론트는 신규 소비에서 분리 필드를 쓰고 슬래시 파싱을 하지 않는다.
 
 ## 규약
 
@@ -11,27 +11,29 @@
 
 ## API별 매핑
 
+API 열은 `/api/v1/` 뒤의 경로다.
+
 ### 분리 표준 (namespace + pod가 이름)
 
 | API | 필드 |
 |---|---|
 | `node/{node}/pods` | `namespace`, `pod` |
 | `pod/{namespace}/{pod}` | `namespace`, `pod` |
-| `/memory` | `namespace`, `pod` |
+| `memory` | `namespace`, `pod` |
 | `node-map` | `namespace`, `pod` |
-| `inventory` | `namespace`, `pod` |
+| `pods` | `namespace`, `pod` |
 | `incidents` | `namespace`, `pod` |
 | `gpu-rca` suspects | `namespace`, `pod` |
 | `gpu-status` pods | `namespace`, `pod` |
 | `gpu-idle` | `namespace`, `pod` |
 
-### 결합 id 잔존 (결합 필드 불변 + 분리 필드 병기, #383)
+### 결합 id 잔존 (결합 필드 불변 + 분리 필드 병기)
 
 | API | 결합 id 필드 | 분리 필드 |
 |---|---|---|
-| `/health` hotspot | `top_pod` | `top_pod_namespace`, `top_pod_name` |
-| `/health` dominant_pressure | `pod` | `namespace`, `pod_name` |
-| `/pressure?scope=pod` | `pod` | `namespace`, `pod_name` |
+| `health` hotspot | `top_pod` | `top_pod_namespace`, `top_pod_name` |
+| `health` dominant_pressure | `pod` | `namespace`, `pod_name` |
+| `pressure?scope=pod` | `pod` | `namespace`, `pod_name` |
 | `node/{node}` top_pods | `pod` | `namespace`, `pod_name` |
 
 ## 표시 지침 요약

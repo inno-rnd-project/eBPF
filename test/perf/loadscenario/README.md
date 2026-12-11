@@ -1,10 +1,10 @@
 # loadscenario e2e 검증 시나리오
 
-이슈 #102 의 LoadScenario CRD 와 controller 와 spike alert 자동 검증 흐름 이 dev cluster 에서 정상 동작 하는지 회귀 가드 한다. dev cluster 전용 이며 prod 에서는 실행 하지 않는다.
+LoadScenario CRD와 controller가 dev cluster에서 정상 동작하는지, `deploy/injector/examples/`의 manifest가 CRD validation을 통과하는지 회귀 가드한다(#102, #118). dev cluster 전용이며 prod에서는 실행하지 않는다.
 
 ## 사전 조건
 
-- workload-injector controller mode image (`workload-injector:<VERSION>`) 가 dev cluster 에 push / load 되어 있는 상태
+- dev overlay가 지정한 controller image(`ghcr.io/inno-rnd-project/workload-injector:<VERSION>`)를 dev cluster가 받을 수 있는 상태
 - `make deploy-injector-dev` 적용 으로 CRD `loadscenarios.injector.netobs.io` 와 `workload-injector-controller` Deployment 와 PodMonitor 가 cluster 에 반영 된 상태
 - `correlation-stress/victim` Pod 가 dev cluster 에 상주 중. 본 가드 가 target 으로 사용
 - dev cluster 의 어느 Node 라도 `environment=dev` 라벨 보유 (controller 의 cluster label gate 통과 조건)
@@ -15,7 +15,8 @@
 - 2차 가드: `workload-injector-controller` Deployment Ready 확인 (`kubectl rollout status` timeout 5 분)
 - 3차 가드: 짧은 schedule (`@every 1m`) 의 LoadScenario CR 적용 후 `status.lastScheduleTime` 갱신 까지 polling 대기 (timeout 5 분)
 - 4차 가드: `status.lastSuccessfulRunTime` 갱신 확인 (duration `30s` + warmup, timeout 5 분)
-- spike alert 자동 검증 은 본 시나리오 의 LoadScenario 가 `spec.spikeAlertAssertion=false` 채택 으로 skip. dev cluster baseline stddev 의 환경 의존성 과 polling window (5 분) 가 verify timeout 과 정합 하지 않아 본 가드 에서 분리. spike alert 자동 검증 단독 시나리오 는 별도 follow-up 으로 위임
+- 5차 가드: skip. 스크립트의 LoadScenario는 `spec.spikeAlertAssertion=false`라 spike alert 발화 관측을 하지 않고 `[skip]` 줄만 출력한다. polling window(5분)가 스크립트의 status polling timeout과 맞지 않기 때문이다
+- 6차 가드: `deploy/injector/examples/`의 yaml 전부를 `kubectl apply --dry-run=server`로 CRD validation 확인(#118)
 
 ## 실행
 
@@ -23,12 +24,12 @@
 ./verify.sh
 ```
 
-종료 직후 `trap cleanup` 으로 LoadScenario CR 과 stress Pod 가 즉시 정리 된다. dev cluster 자동 부하 상주 차단.
+종료할 때 `trap cleanup`이 LoadScenario CR을 삭제하고, 부하 pod는 CR의 finalizer가 정리한다. 스크립트는 삭제 완료를 기다리지 않는다(`--wait=false`).
 
 ## 종료 코드
 
-- 0: 1-4차 가드 통과
-- 1: CRD 미등록, controller Deployment ready 실패, target Pod 부재, 또는 5 분 polling 안에 status 갱신 실패
+- 0: 1~4차와 6차 가드 통과
+- 1: CRD 미등록, controller Deployment ready 실패, target Pod 부재, 5분 polling 안에 status 갱신 실패, examples 디렉토리나 yaml 부재, examples의 CRD validation 실패
 
 ## 환경 변수
 
@@ -49,8 +50,8 @@
 - `[fatal] controller Deployment rollout 이 ... ready 가 되지 않았다` 로 떨어지면 controller pod 상태 (`kubectl get pod -n ebpf-project -l app.kubernetes.io/component=controller`) 와 image pull / startup log 점검
 - `[fatal] target Pod ... 가 부재` 로 떨어지면 `correlation-stress` workload (`test/correlation-stress/`) 적용 여부 점검
 - `[fail] ... status.lastScheduleTime 이 갱신 되지 않았다` 로 떨어지면 controller log (`kubectl logs -n ebpf-project deployment/workload-injector-controller`) 의 reconcile error 확인. cluster label gate (`environment=dev` Node 부재), schedule parse error, lock conflict 가능성
-- `[fail] ... status.lastSuccessfulRunTime 이 갱신 되지 않았다` 로 떨어지면 safety gate (CheckDuration / CheckIntensity / AcquireLock) 또는 loadgen 의 stress Pod 생성 실패 가능성. controller log 와 stress Pod (`kubectl get pod -n ebpf-project -l loadscenario.name=verify-cpu-smoke`) 상태 점검
-- `[warn] spike alert 미발화` 는 z-score 임계 미달 또는 baseline stddev 가 이미 큰 환경. intensity 상향 또는 다른 합성 부하 정리 후 재시도
+- `[fail] ... status.lastSuccessfulRunTime 이 갱신 되지 않았다` 로 떨어지면 safety gate (CheckDuration / CheckIntensity / AcquireLock) 또는 loadgen의 stress Pod 생성 실패 가능성. controller log와 stress Pod(`kubectl get pod -n ebpf-stress -l loadscenario.name=verify-cpu-smoke`) 상태 점검
+- `[fail] <파일> server-side validation 실패`로 떨어지면 함께 출력되는 에러 상세를 보고 해당 `deploy/injector/examples/` yaml이 CRD spec과 맞는지, yaml의 namespace(`ebpf-stress`)가 cluster에 있는지 점검
 
 ## GPU 부하 워크로드 정책
 

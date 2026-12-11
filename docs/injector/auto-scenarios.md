@@ -1,6 +1,6 @@
 # LoadScenario 자동 부하 시나리오 운영 가이드
 
-이슈 #102 의 LoadScenario CRD 와 reconciler 기반 자동 부하 시나리오 운영 가이드다. dev cluster 에서 schedule 따라 자동 으로 cpu/memory/network/gpu 부하를 인가 하고 z-score spike alert 발화 여부 를 자동 검증 한다. prod cluster 자동 부하 인가는 비목표 이며 cluster label gate 와 overlay 구조 양쪽 에서 차단 한다.
+LoadScenario CRD와 reconciler 기반 자동 부하 시나리오의 운영 가이드다(#102). dev cluster에서 schedule에 따라 cpu, memory, network, gpu 부하를 자동으로 인가하고, `spec.spikeAlertAssertion`을 켜면 z-score spike alert의 발화 여부를 관측해 기록한다. prod cluster 자동 부하 인가는 비목표이며 cluster label gate와 overlay 구조 양쪽에서 차단한다.
 
 ## 적용 대상과 비목표
 
@@ -11,24 +11,33 @@
 
 | 필드 | 타입 | 기본 | 설명 |
 |---|---|---|---|
-| `spec.schedule` | string | 필수 | cron 5 필드 (`0 0 * * *` 매일 자정) 또는 descriptor (`@every 1m`, `@daily`) |
-| `spec.kind` | enum | 필수 | `cpu` 와 `memory` 와 `network` 와 `gpu` 중 택일 |
+| `spec.schedule` | string | 필수 | cron 5필드(`0 0 * * *`는 매일 자정) 또는 descriptor(`@every 1m`, `@daily`). `spec.scoreTrigger`를 설정하면 score 평가 주기로 쓰인다 |
+| `spec.kind` | enum | 필수 | `cpu`, `memory`, `network`, `gpu` 중 하나 |
 | `spec.duration` | metav1.Duration | 필수 | 1 회 부하 인가 시간 (`30s`, `5m`, max `30m`) |
-| `spec.intensity` | string | 필수 | kind 별 단위 (cpu: `500m`, memory: `512Mi`, network: `100M`, gpu: `1`) |
+| `spec.intensity` | string | 필수 | kind별 단위(cpu: `500m`, memory: `512Mi`, network: `100M`, gpu: 목표 점유율 percent `80`) |
 | `spec.targetRef.namespace` | string | 필수 | 부하 대상 Pod namespace |
 | `spec.targetRef.name` | string | 필수 | 부하 대상 Pod 이름 |
-| `spec.concurrencyPolicy` | enum | `Forbid` | `Allow` 와 `Forbid` 와 `Replace` |
+| `spec.concurrencyPolicy` | enum | `Forbid` | `Allow`, `Forbid`, `Replace` 중 하나 |
 | `spec.spikeAlertAssertion` | bool | `false` | 부하 종료 후 spike alert 발화 관측 기록 활성화 (기록 전용, run 판정에 무관) |
-| `spec.maxFailures` | int | `3` | 연속 실패 임계, 초과 시 자동 suspend |
-| `spec.suspend` | bool | `false` | 명시 disable 또는 자동 suspend 상태 |
+| `spec.scoreTrigger` | object | 없음 | 설정하면 correlation 간섭 score가 임계 이상일 때만 run을 트리거한다. 동작은 [internal/injector/README.md](../../internal/injector/README.md)의 "score 기반 자동 트리거" 절을 따른다 |
+| `spec.scoreTrigger.victimRef` | object | 필수 | 간섭을 받는 victim pod의 `namespace`와 `name` |
+| `spec.scoreTrigger.suspectRef` | object | `spec.targetRef` | 간섭을 일으키는 suspect pod의 `namespace`와 `name` |
+| `spec.scoreTrigger.dimension` | enum | 전체 차원 | `cpu`, `memory`, `network`, `gpu` 중 하나. 생략하면 전체 차원 중 최대 score를 본다 |
+| `spec.scoreTrigger.scoreThreshold` | string | 필수 | 트리거 임계 score. 0~1 사이 실수를 문자열로 적는다(예: `"0.7"`) |
+| `spec.scoreTrigger.minInterval` | metav1.Duration | `10m` | score 트리거 run 사이의 최소 간격 |
+| `spec.maxFailures` | int | `3` | 연속 실패 임계(최소 1). `status.consecutiveFailures`가 이 값에 도달하면 다음 run을 트리거하지 않는다 |
+| `spec.suspend` | bool | `false` | 운영자가 `true`로 두면 다음 run을 트리거하지 않는다. controller는 이 필드를 바꾸지 않고, 연속 실패로 인한 정지는 `Suspended` condition으로만 표현한다 |
 
 ## status 필드
 
 | 필드 | 의미 |
 |---|---|
-| `status.lastScheduleTime` | controller 가 마지막 으로 run 을 트리거 한 시각 |
-| `status.lastSuccessfulRunTime` | 마지막 정상 종료 run 의 시각 |
-| `status.lastObservedSpikeAlerts` | spike alert 자동 검증 hit 한 alertname 목록 |
+| `status.runState` | reconciler 상태. `Idle`, `Running`, `AwaitingSpikeAlert` 중 하나이며 비어 있으면 `Idle`로 본다 |
+| `status.runStartTime` | 진행 중인 run의 시작 시각. `AwaitingSpikeAlert` 상태에서는 polling 시작 시각 |
+| `status.lastScheduleTime` | controller가 마지막으로 run을 트리거한 시각. 시작에 실패했거나 `Forbid` lock 충돌로 건너뛴 시도의 시각도 기록한다 |
+| `status.lastSuccessfulRunTime` | 마지막 정상 종료 run의 시각 |
+| `status.lastScoreTriggerTime` | `spec.scoreTrigger`로 run이 마지막으로 시작된 시각. `minInterval` 판정의 기준이다 |
+| `status.lastObservedSpikeAlerts` | 마지막 run 종료 뒤 firing으로 관측된 spike alert의 alertname 목록 |
 | `status.consecutiveFailures` | 마지막 successful run 이후 연속 실패 횟수 |
 | `status.conditions` | `Ready`, `Scheduled`, `SpikeAlertObserved`, `Suspended`, `ScoreTriggered` 5종 condition |
 
@@ -55,7 +64,7 @@ hit한 alertname 목록은 `status.lastObservedSpikeAlerts`에 기록되고 `con
 
 prod cluster 자동 부하 인가 를 차단 하기 위해 2 layer 가드 가 적용 된다.
 
-- Layer 1 (코드): controller 시작 시 와 reconcile 매 호출 시 `CheckClusterLabel(environment=dev)` 호출. dev cluster 가 아니면 cluster 의 어떤 Node 도 `environment=dev` 라벨 을 갖지 않아 fail-fast 처리 되며 reconcile 이 즉시 종료 한다.
+- Layer 1 (코드): controller가 reconcile을 호출할 때마다 `safety.CheckClusterLabel`로 `INJECTOR_ALLOW_CLUSTER_LABEL`(기본 `environment=dev`) 라벨이 붙은 Node가 있는지 확인한다. 없으면 `Ready` condition을 `False`(reason `ClusterLabelGate`)로 기록하고 run을 시작하지 않으며 5분 뒤 다시 확인한다
 - Layer 2 (배포): injector overlay 자체 가 dev only (`deploy/injector/overlays/dev/` 만 존재, prod 부재). prod cluster 에 운영자 가 의도적 으로 적용 할 수 없는 구조.
 
 ## 허용 namespace 추가와 RBAC 검사
@@ -71,7 +80,7 @@ controller가 손대는 namespace는 역할이 둘로 나뉘고 허용 목록도
 
 ### 왜 나누는가
 
-부하 pod 생성 권한은 "그 namespace에 임의 pod를 만들 수 있다"는 뜻이라, controller ServiceAccount가 침해되면 그 namespace의 조건이 곧 피해 범위다. `ebpf-project`는 agent 2종의 hostPID 때문에 Pod Security Admission의 enforce가 privileged이고 GHCR pull secret과 다른 컴포넌트의 설정 ConfigMap이 있다. 여기에 생성 권한을 두면 control-plane 노드를 지정한 privileged pod 생성, pull secret을 마운트한 pod 생성, 설정 변조가 모두 가능하다. 그래서 생성 권한은 다음 조건을 갖춘 전용 namespace `ebpf-stress`에만 준다.
+pod 생성 권한의 범위는 그 namespace에 적용된 정책과 그 안에 있는 리소스가 결정한다. `ebpf-project`는 agent 2종이 호스트 수준 접근을 쓰므로 Pod Security Admission의 enforce가 privileged이고, image pull secret과 다른 컴포넌트의 설정 ConfigMap이 함께 있다. 여기에 pod 생성 권한을 두면 controller ServiceAccount의 권한 범위가 부하 인가에 필요한 것보다 넓어진다. 그래서 생성 권한은 다음 조건을 갖춘 전용 namespace `ebpf-stress`에만 준다.
 
 - PSA enforce baseline (privileged, hostPath, host namespace 거부)
 - secret 없음. pull secret을 이 namespace에 복제하지 않는다. 부하 pod는 공개 이미지만 쓴다
@@ -158,9 +167,9 @@ spec:
   maxFailures: 3
 ```
 
-## examples 디렉토리 활용 (#118)
+## examples 디렉토리 활용
 
-위 inline 샘플은 빠른 참조용이고 `kubectl apply` 로 직접 사용 가능한 base manifest 8종은 `deploy/injector/examples/` 에 별도 정리되어 있다 (#118). 운영자가 신규 LoadScenario CR을 작성할 때 본 디렉토리의 yaml을 복사 후 `targetRef`와 `schedule`만 운영 환경에 맞춰 정정하면 즉시 적용 가능하다.
+위 inline 샘플은 빠른 참조용이고, `kubectl apply`로 바로 쓸 수 있는 base manifest는 `deploy/injector/examples/`에 따로 정리되어 있다(#118). 운영자가 새 LoadScenario CR을 작성할 때 이 디렉토리의 yaml을 복사해 `targetRef`와 `schedule`만 운영 환경에 맞게 고치면 바로 적용할 수 있다.
 
 ### 추천 base 매트릭스
 
@@ -173,7 +182,8 @@ spec:
 | 동일 target 단일 lock 시나리오 | `concurrency-allow-scenario.yaml` |
 | 기존 run 보유 시 skip 의도 | `concurrency-forbid-scenario.yaml` |
 | 기존 lease 해제 후 신규 trigger | `concurrency-replace-scenario.yaml` |
-| 부하 종료 후 z-score spike alert 자동 검증 | `spike-assertion-scenario.yaml` |
+| 부하 종료 후 z-score spike alert 발화 관측 기록 | `spike-assertion-scenario.yaml` |
+| correlation 간섭 score 기반 자동 트리거 | `score-trigger-scenario.yaml` |
 
 ### 운영자 워크플로우
 
@@ -184,19 +194,19 @@ spec:
 - `kubectl apply -f <정정한-yaml>` 적용 후 `kubectl get loadscenario -n <namespace>` 로 controller reconcile 진입 확인
 - `status.lastScheduleTime`과 `status.lastSuccessfulRunTime` 갱신으로 정상 동작 확인
 
-## Troubleshooting
+## 문제 해결
 
-### reconciler stalled (`LoadScenarioReconcilerStalled` critical alert)
+### LoadScenarioReconcilerStalled
 
-`time() - max(loadscenario_reconcile_timestamp_seconds) > 300` 가 1 분 지속 되면 발화. 원인 가능성.
+`time() - max(loadscenario_reconcile_timestamp_seconds) > 300`이 1분 지속되면 발화한다(critical). 시리즈가 없거나 값이 0이면 발화하지 않는다. reconcile은 부하 인가 시간 동안 기다리지 않고 바로 끝나므로, 시각 갱신이 멈췄다면 controller 자체를 확인한다.
 
-- controller worker 가 blocking 부하 인가 (`spec.duration`) 안에서 stuck. controller pod log 확인 후 worker thread 상태 점검
-- leader election lease 분실. `kubectl get lease -n ebpf-project loadscenario.injector.netobs.io` 의 holder 와 controller pod 의 hostname 일치 여부 확인
-- manager goroutine 죽음. `kubectl logs -n ebpf-project deployment/workload-injector-controller --previous` 로 직전 crash log 확인
+- controller pod 상태 확인: `kubectl get pod -n ebpf-project -l app.kubernetes.io/component=controller`
+- leader election lease 확인: `kubectl get lease -n ebpf-project loadscenario.injector.netobs.io`의 holder가 controller pod의 hostname과 같은지 본다
+- 직전 crash log 확인: `kubectl logs -n ebpf-project deployment/workload-injector-controller --previous`
 
 ### lock conflict (`condition.Scheduled = False` with `ForbidLockHeld` reason)
 
-`concurrencyPolicy = Forbid` 인 LoadScenario 가 다음 run 을 트리거 하려 했을 때 다른 진행 중 injection 의 lock 이 잡혀 있는 상태. ConfigMap `workload-injector-lock-<targetNamespace>-<targetPod>` (safety.LockName 컨벤션) 의 `injector.lease/expires` annotation 으로 만료 시각 확인. 정상 lifecycle 에서는 lease TTL (duration*2) 만료 시 자연 해제 된다.
+`concurrencyPolicy = Forbid`인 LoadScenario가 run을 트리거하려 할 때 같은 target의 lock을 다른 injection이 잡고 있는 상태다. lock은 생성 namespace(배포 기본값 `ebpf-stress`)의 ConfigMap `workload-injector-lock-<targetNamespace>-<targetPod>`이며, `injector.lease/expires` annotation으로 만료 시각을 확인한다. lease는 run이 끝날 때 해제되고, 해제되지 않아도 TTL(duration의 2배)이 지나면 다음 획득 시도가 넘겨받는다.
 
 ### spike alert 미발화 (`condition.SpikeAlertObserved = False`)
 
@@ -206,9 +216,11 @@ spec:
 - `spec.duration` 이 너무 짧아 (예: 30 초 미만) baseline 갱신 전 부하 종료. duration 을 1 분 이상 으로 조정
 - z-score baseline 의 stddev 가 이미 큰 환경 (이미 다른 합성 부하 가 상주 중). 다른 부하 정리 후 재시도
 
-### consecutive failures (`LoadScenarioConsecutiveFailures` warning)
+### LoadScenarioConsecutiveFailures
 
-`status.consecutiveFailures`가 `spec.maxFailures`에 도달하면 controller가 spec을 바꾸지 않고 `Suspended` condition(reason `MaxFailuresExceeded`)으로 정지를 표현해 다음 run 트리거가 멈춘다. 재개하려면 원인을 해소한 뒤 `status.consecutiveFailures`를 0으로 초기화하거나(`kubectl patch loadscenario/<name> -n ebpf-project --subresource=status --type=merge -p '{"status":{"consecutiveFailures":0}}'`) CR을 다시 생성한다.
+LoadScenario의 마지막 run 결과가 error인 상태(`loadscenario_last_run_status{result="error"} == 1`)가 1시간 지속되면 발화한다(warning).
+
+`status.consecutiveFailures`가 `spec.maxFailures`에 도달하면 controller가 spec을 바꾸지 않고 `Suspended` condition(reason `MaxFailuresExceeded`)으로 정지를 표현해 다음 run 트리거가 멈춘다. 재개하려면 원인을 해소한 뒤 `status.consecutiveFailures`를 0으로 초기화하거나(`kubectl patch loadscenario/<name> -n ebpf-stress --subresource=status --type=merge -p '{"status":{"consecutiveFailures":0}}'`) CR을 다시 생성한다.
 
 ### LoadScenarioNamespaceRBACMissing
 
