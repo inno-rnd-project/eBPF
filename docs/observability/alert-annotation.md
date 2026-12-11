@@ -67,8 +67,8 @@ annotation 자체의 url 진입은 Grafana 12.x 표준에서 미지원이라 다
 
 - alert resolution annotation은 본 이슈 범위 밖으로 firing event 한정. resolution 표시는 별도 follow-up 이슈로 위임
 - pending state annotation은 noise 증폭 위험으로 비목표 명시 (for 절 대기 중 vertical line 표시 회피)
-- panel-level annotation scope (특정 패널에만 vertical line 표시) 는 Grafana 12.x 미지원으로 dashboard-level 전체 적용
+- panel-level annotation scope (특정 패널에만 vertical line 표시)는 Grafana 12.x 미지원으로 dashboard-level 전체 적용
 - annotation의 historical retention 정책은 prometheus retention과 분리되어 본 이슈 변경 사항 없음
 - annotation hover의 url 진입은 Grafana 12.x 표준 미지원으로 #87 panel link 위임
-- `observability-overview`의 `Capacity trends` row (4주 / 30일 timeFrom) 에 annotation 시간 범위 정합 적용은 별도 annotation rule 신설 복잡도가 본 이슈 단순 "vertical line 표시" 목표와 분리 가능해 follow-up 이슈로 위임
-- info severity와 none severity (Watchdog 등 kube-prometheus 기본 alert) 는 vertical line 표시 가치 미흡으로 본 표준에서 제외
+- `observability-overview`의 `Capacity trends` row (4주 / 30일 timeFrom)에 annotation 시간 범위 정합 적용은 별도 annotation rule 신설 복잡도가 본 이슈 단순 "vertical line 표시" 목표와 분리 가능해 follow-up 이슈로 위임
+- info severity와 none severity (Watchdog 등 kube-prometheus 기본 alert)는 vertical line 표시 가치 미흡으로 본 표준에서 제외

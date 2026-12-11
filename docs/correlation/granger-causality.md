@@ -11,7 +11,7 @@
 
 ## Granger causality 산정식
 
-두 시계열 x (suspect) 와 y (victim latency) 에 대해 lag order p로 다음 두 OLS 회귀 모델을 fit한다.
+두 시계열 x (suspect)와 y (victim latency)에 대해 lag order p로 다음 두 OLS 회귀 모델을 fit한다.
 
 - restricted: `y_t = a0 + sum_{i=1..p} ai * y_{t-i}`
 - unrestricted: `y_t = a0 + sum_{i=1..p} ai * y_{t-i} + sum_{j=1..p} bj * x_{t-j}`
@@ -22,28 +22,28 @@
 F = ((RSS_R - RSS_U) / p) / (RSS_U / (n - 2p - 1))
 ```
 
-p-value는 F 분포 (df1=p, df2=n-2p-1) 의 survival 함수로 산출한다. lag order p는 고정값이 아니라 Pearson이 그 페어에서 선택한 lag (`max_abs_lag`)를 그대로 쓴다 (#353). 따라서 `lag_seconds`와 p-value가 같은 lag를 가리킨다. 선택된 lag가 1 미만 (동시점 또는 victim 선행)이면 검정하지 않고 p-value를 emit하지 않는다. 기본 `LagSteps`가 `[-1, 0, 1]`이므로 기본 설정에서 검정되는 lag는 1뿐이다. AIC와 BIC 자동 선택은 비목표다. 시계열의 stationarity test (ADF, KPSS) 도 비목표라 raw 시계열을 그대로 입력으로 받는다.
+p-value는 F 분포 (df1=p, df2=n-2p-1)의 survival 함수로 산출한다. lag order p는 고정값이 아니라 Pearson이 그 페어에서 선택한 lag (`max_abs_lag`)를 그대로 쓴다 (#353). 따라서 `lag_seconds`와 p-value가 같은 lag를 가리킨다. 선택된 lag가 1 미만 (동시점 또는 victim 선행)이면 검정하지 않고 p-value를 emit하지 않는다. 기본 `LagSteps`가 `[-1, 0, 1]`이므로 기본 설정에서 검정되는 lag는 1뿐이다. AIC와 BIC 자동 선택은 비목표다. 시계열의 stationarity test (ADF, KPSS)도 비목표라 raw 시계열을 그대로 입력으로 받는다.
 
 ## dimension dominant 산정식
 
-4 dimension (`cpu`, `gpu`, `memory`, `network`) 별로 victim의 NoisyNeighbor.Score max를 집계한 뒤 sum 정규화한다. 집계 대상은 `victim_signal="latency"`인 페어뿐이다.
+4 dimension (`cpu`, `gpu`, `memory`, `network`)별로 victim의 NoisyNeighbor.Score max를 집계한 뒤 sum 정규화한다. 집계 대상은 `victim_signal="latency"`인 페어뿐이다.
 
 ```text
 weight_i = score_i / sum(score)
 ```
 
-dominant dimension은 weight + dimensionOffset 가산 후 max 1종을 채택하며 dimensionOffset은 enum 사전순 (`cpu` 4e-6, `gpu` 3e-6, `memory` 2e-6, `network` 1e-6) 으로 정확 동률 시 사전순 가장 앞 dimension이 우선 채택된다. 4 dimension 모두 score가 0인 victim은 결과에서 자연 제외되어 dashboard 빈 시리즈가 폭증하지 않는다.
+dominant dimension은 weight + dimensionOffset 가산 후 max 1종을 채택하며 dimensionOffset은 enum 사전순 (`cpu` 4e-6, `gpu` 3e-6, `memory` 2e-6, `network` 1e-6)으로 정확 동률 시 사전순 가장 앞 dimension이 우선 채택된다. 4 dimension 모두 score가 0인 victim은 결과에서 자연 제외되어 dashboard 빈 시리즈가 폭증하지 않는다.
 
 ## 진단 워크플로
 
-1. dashboard `correlation noisy neighbor` 의 Panel 6 (Active dominant dimension) 에서 latency 압박을 받는 victim과 dominant cause 확인
-2. Panel 7 (High-confidence noisy neighbors) 에서 동일 victim의 high-confidence suspect 페어와 dimension 확인. p-value < 0.05 필터링이 통계적 유의성이 약한 페어를 자동 제외
-3. dominant dimension 별 drill-down
+1. dashboard `correlation noisy neighbor`의 Panel 6 (Active dominant dimension)에서 latency 압박을 받는 victim과 dominant cause 확인
+2. Panel 7 (High-confidence noisy neighbors)에서 동일 victim의 high-confidence suspect 페어와 dimension 확인. p-value < 0.05 필터링이 통계적 유의성이 약한 페어를 자동 제외
+3. dominant dimension별 drill-down
 
-   - `cpu` dominant. `pod:cpu_throttle_score:5m`와 suspect의 cpu 사용량 timeline 비교
-   - `memory` dominant. `pod:memory_pressure_score:5m`와 OOM 임박 여부 점검
-   - `network` dominant. `pod:network_throughput_score:5m`와 NIC 포화 여부 점검
-   - `gpu` dominant. `pod:gpu_memory_utilization_ratio:5m`와 GPU 측 자원 한계 점검
+   - `cpu` dominant. `pod:cpu_throttle_score:5m`과 suspect의 cpu 사용량 timeline 비교
+   - `memory` dominant. `pod:memory_pressure_score:5m`과 OOM 임박 여부 점검
+   - `network` dominant. `pod:network_throughput_score:5m`과 NIC 포화 여부 점검
+   - `gpu` dominant. `pod:gpu_memory_utilization_ratio:5m`과 GPU 측 자원 한계 점검
 
 4. p-value가 모든 페어에서 0.05 이상으로 떨어진다면 통계적 유의성이 약한 상태이고 victim의 latency 압박이 noisy neighbor 외 다른 원인 (workload 자체 변동, 외부 트래픽 등) 일 가능성을 고려한다
 
@@ -63,7 +63,7 @@ for kind in cpu memory network gpu; do
 done
 ```
 
-각 kind에서 dominant dimension이 일치하면 회귀 통과로 본다. injector example의 image 태그가 과거 버전으로 고정되어 있으므로 검증 전에 `sed -i "s|image: workload-injector:.*|image: workload-injector:$(cat VERSION)|" test/injector-examples/*.yaml` 로 현재 VERSION에 맞춰 조정한다.
+각 kind에서 dominant dimension이 일치하면 회귀 통과로 본다. injector example의 image 태그가 과거 버전으로 고정되어 있으므로 검증 전에 `sed -i "s|image: workload-injector:.*|image: workload-injector:$(cat VERSION)|" test/injector-examples/*.yaml`로 현재 VERSION에 맞춰 조정한다.
 
 ## 카디널리티 분석
 

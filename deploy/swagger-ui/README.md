@@ -37,7 +37,7 @@ kubectl port-forward -n ebpf-project svc/correlation-exporter 9830:9830
 
 ## URLS 환경 변수 형식
 
-`URLS` 는 swagger-ui 의 multi-spec dropdown source 다. JSON 배열로 각 spec 의 `url` 과 `name` 을 지정한다. 동일 namespace 의 Service 숏네임 으로 접근해 namespace 하드코딩을 회피한다.
+`URLS`는 swagger-ui의 multi-spec dropdown source다. JSON 배열로 각 spec의 `url`과 `name`을 지정한다. 동일 namespace의 Service 숏네임으로 접근해 namespace 하드코딩을 회피한다.
 
 ```json
 [
@@ -45,4 +45,4 @@ kubectl port-forward -n ebpf-project svc/correlation-exporter 9830:9830
 ]
 ```
 
-신규 agent 의 API 합류 시 본 배열에 1 항목 추가만으로 통합된다. 본 swagger-ui Pod 가 ebpf-project 외 다른 namespace 로 배포 되어도 동일 namespace 의 agent Service 를 가리키므로 별도 수정 불필요.
+신규 agent의 API 합류 시 본 배열에 1 항목 추가만으로 통합된다. 본 swagger-ui Pod가 ebpf-project 외 다른 namespace로 배포되어도 동일 namespace의 agent Service를 가리키므로 별도 수정 불필요.

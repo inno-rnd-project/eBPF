@@ -95,17 +95,17 @@ flow 캐시의 peak 메모리 주석을 실측 수치에 맞춰 보정하고, Pr
 
 `cmd/netobs-agent/main.go`와 `internal/` 하위 패키지들이 기준 예시이다. 스타일은 `gofmt` 출력을 기본으로 하며, `make build-all`과 각 `build-*` 타깃에 `go fmt`가 포함되어 있다.
 
-### 패키지와 디렉토리 구조
+### 패키지와 디렉터리 구조
 
 - 바이너리 진입점은 `cmd/<binary-name>/main.go`에 둔다
 - 에이전트 전용 구현은 `internal/<agent>/<domain>/`에 도메인별 패키지로 분리한다 (예: netobs는 `internal/netobs/{metadata,ebpf,config,drop,flow,metrics,types}`, gpuobs는 `internal/gpuobs/{collector,nvml,cuda,config,metrics,types}`)
 - 에이전트 무관 공용 인프라는 `internal/<domain>/`에 둔다 (예: `internal/server` HTTP 핸들러, `internal/kube` pod 식별, `internal/apicommon` REST 공통 처리)
 - 에이전트가 아닌 컴포넌트는 `internal/<component>/`에 둔다 (예: `internal/correlation`, `internal/injector`, `internal/rca`)
-- 패키지명은 디렉토리명과 일치시키며, 외부 라이브러리와 충돌하는 경우에만 import 시점에서 alias를 준다 (예: `ebpfx "netobs/internal/netobs/ebpf"`)
+- 패키지명은 디렉터리명과 일치시키며, 외부 라이브러리와 충돌하는 경우에만 import 시점에서 alias를 준다 (예: `ebpfx "netobs/internal/netobs/ebpf"`)
 
 ### Import 그룹
 
-`import` 블록은 stdlib, 외부 라이브러리, 프로젝트 내부 순서로 **빈 줄로 구분된 세 그룹**으로 쓴다. 이 순서는 `goimports`, `gci` 등 Go 표준 포맷터의 기본과 일치하며, 들여쓰기는 gofmt 가 출력하는 **탭**을 그대로 사용한다.
+`import` 블록은 stdlib, 외부 라이브러리, 프로젝트 내부 순서로 **빈 줄로 구분된 세 그룹**으로 쓴다. 이 순서는 `goimports`, `gci` 등 Go 표준 포맷터의 기본과 일치하며, 들여쓰기는 gofmt가 출력하는 **탭**을 그대로 사용한다.
 
 ```go
 import (

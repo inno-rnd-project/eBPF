@@ -1,27 +1,27 @@
 # 신규 클러스터 온보딩 runbook
 
-본 문서는 netobs 관측 스택 (netobs-agent 와 gpuobs-agent 와 correlation-exporter 와 rca-summarizer) 을 새 Kubernetes 클러스터에 올리는 절차다. 컴포넌트별 복사용 템플릿 (`deploy/<comp>/overlays/_template`) 과 일괄 배포 스크립트 (`scripts/deploy-cluster.sh`, #288) 를 전제로 하며, overlay 이름 규약은 `deploy/<comp>/overlays/<cluster>` 다. dev 전용 workload-injector 와 Grafana sidecar 의존인 dashboards 패키지는 본 절차 밖이다.
+본 문서는 netobs 관측 스택 (netobs-agent와 gpuobs-agent와 correlation-exporter와 rca-summarizer)을 새 Kubernetes 클러스터에 올리는 절차다. 컴포넌트별 복사용 템플릿 (`deploy/<comp>/overlays/_template`)과 일괄 배포 스크립트 (`scripts/deploy-cluster.sh`, #288)를 전제로 하며, overlay 이름 규약은 `deploy/<comp>/overlays/<cluster>`다. dev 전용 workload-injector와 Grafana sidecar 의존인 dashboards 패키지는 본 절차 밖이다.
 
 ## 전제 조건
 
-배포 전에 타깃 클러스터가 다음을 갖춰야 한다. 스크립트 preflight 가 일부를 점검하지만 생성하지는 않는다.
+배포 전에 타깃 클러스터가 다음을 갖춰야 한다. 스크립트 preflight가 일부를 점검하지만 생성하지는 않는다.
 
-- 커널: 기능별 하한이 다르므로 [kernel-matrix.md](kernel-matrix.md) 를 따른다. 실질 하한은 event 수집 (BPF ringbuf) 의 5.8 이고 CUDA/NCCL uprobe 는 6.6 이 필요하며, `/sys/kernel/btf/vmlinux` 노출 (`CONFIG_DEBUG_INFO_BTF=y`) 이 전제다
-- NVIDIA runtime: GPU 노드에 NVIDIA driver 와 container toolkit (GPU Operator 또는 수동 설치) 이 있어야 gpuobs-agent 가 NVML 을 질의한다
-- Prometheus Operator: kube-prometheus-stack 류가 설치되어 `servicemonitors` 와 `prometheusrules` 와 `prometheuses` CRD 가 존재해야 한다
-- 외부 exporter 메트릭: recording rule 과 correlation-exporter 가 아래 [외부 exporter 메트릭 의존](#외부-exporter-메트릭-의존) 표의 메트릭에 의존한다. 배포 스크립트 preflight 가 대표 메트릭의 존재를 점검해 부재 시 영향 범위를 경고한다 (배포는 진행)
-- 로컬 도구: `kubectl` (kustomize 내장) 과 대상 클러스터 kube context
+- 커널: 기능별 하한이 다르므로 [kernel-matrix.md](kernel-matrix.md)를 따른다. 실질 하한은 event 수집 (BPF ringbuf)의 5.8이고 CUDA/NCCL uprobe는 6.6이 필요하며, `/sys/kernel/btf/vmlinux` 노출 (`CONFIG_DEBUG_INFO_BTF=y`)이 전제다
+- NVIDIA runtime: GPU 노드에 NVIDIA driver와 container toolkit (GPU Operator 또는 수동 설치)이 있어야 gpuobs-agent가 NVML을 질의한다
+- Prometheus Operator: kube-prometheus-stack 류가 설치되어 `servicemonitors`와 `prometheusrules`와 `prometheuses` CRD가 존재해야 한다
+- 외부 exporter 메트릭: recording rule과 correlation-exporter가 아래 [외부 exporter 메트릭 의존](#외부-exporter-메트릭-의존) 표의 메트릭에 의존한다. 배포 스크립트 preflight가 대표 메트릭의 존재를 점검해 부재 시 영향 범위를 경고한다 (배포는 진행)
+- 로컬 도구: `kubectl` (kustomize 내장)과 대상 클러스터 kube context
 
 ## 외부 exporter 메트릭 의존
 
-kube-state-metrics 와 cadvisor 와 node_exporter 는 kube-prometheus-stack 번들이라 대부분의 클러스터에 존재하지만, dcgm-exporter 는 별도 설치라 없는 클러스터에서는 해당 신호가 조용히 비활성된다.
+kube-state-metrics와 cadvisor와 node_exporter는 kube-prometheus-stack 번들이라 대부분의 클러스터에 존재하지만, dcgm-exporter는 별도 설치라 없는 클러스터에서는 해당 신호가 조용히 비활성된다.
 
 | 메트릭 (대표) | 공급 exporter | 부재 시 영향 |
 |---|---|---|
-| `kube_pod_container_resource_limits`, `kube_pod_info` | kube-state-metrics (번들) | pod 단위 memory/cpu pressure score 계열 rule 이 빈 결과가 되고 gpu-rca 의 노드 pod 매칭이 비활성 |
-| `container_cpu_cfs_*`, `container_memory_*`, `container_network_*`, `container_cpu_usage_seconds_total` | cadvisor (kubelet 내장, 번들 scrape) | cpu throttle 과 memory pressure 와 network 시계열 rule, node-vitals 프록시가 빈 결과 |
-| `node_memory_MemAvailable_bytes`, `node_memory_MemTotal_bytes`, `node_uname_info` | node_exporter (번들) | 노드 실측 memory pressure 와 health (#274) 산출 불가. `node_uname_info` 는 node 라벨 조인이라 단독 부재로도 동일 영향 |
-| `DCGM_FI_DEV_PCIE_REPLAY_COUNTER` | dcgm-exporter (별도 설치) | `node:dcgm_pcie_replay_score:5m` 이 비고 `GPUIdleWithDCGMPCIeReplay` alert 와 dcgm_pcie_replay cause 가 조용히 비활성 |
+| `kube_pod_container_resource_limits`, `kube_pod_info` | kube-state-metrics (번들) | pod 단위 memory/cpu pressure score 계열 rule이 빈 결과가 되고 gpu-rca의 노드 pod 매칭이 비활성 |
+| `container_cpu_cfs_*`, `container_memory_*`, `container_network_*`, `container_cpu_usage_seconds_total` | cadvisor (kubelet 내장, 번들 scrape) | cpu throttle과 memory pressure와 network 시계열 rule, node-vitals 프록시가 빈 결과 |
+| `node_memory_MemAvailable_bytes`, `node_memory_MemTotal_bytes`, `node_uname_info` | node_exporter (번들) | 노드 실측 memory pressure와 health (#274) 산출 불가. `node_uname_info`는 node 라벨 조인이라 단독 부재로도 동일 영향 |
+| `DCGM_FI_DEV_PCIE_REPLAY_COUNTER` | dcgm-exporter (별도 설치) | `node:dcgm_pcie_replay_score:5m`이 비고 `GPUIdleWithDCGMPCIeReplay` alert와 dcgm_pcie_replay cause가 조용히 비활성 |
 
 ## 클러스터별 변경값
 
@@ -29,19 +29,19 @@ kube-state-metrics 와 cadvisor 와 node_exporter 는 kube-prometheus-stack 번�
 
 | 값 | 위치 | 기본값 | 설명 |
 |---|---|---|---|
-| operator release 라벨 | 각 컴포넌트 `kustomization.yaml` 의 `labels` | `kube-prometheus-stack` | operator 의 `serviceMonitorSelector` / `ruleSelector` 가 보는 라벨. `helm ls -n monitoring` 의 release 이름과 일치해야 하며 어긋나면 메트릭과 rule 이 조용히 누락된다. `includeSelectors: false` 라 selector 에는 주입되지 않는다 |
-| `PROMETHEUS_URL` | correlation 과 rca-summarizer 의 `patch-configmap.yaml` | in-cluster kube-prometheus-stack service | 타깃 클러스터의 Prometheus 주소. release 이름과 네임스페이스에 따라 service 명이 달라진다 |
-| `RECONCILE_INTERVAL` | correlation 의 `patch-configmap.yaml` | `5m` | correlation 분석 cadence. series 수가 많은 대형 클러스터는 늘려 fetch 부하를 줄인다 |
-| `NIC_CAPACITY_BYTES_PER_SEC` | netobs 의 `patch-daemonset.yaml` | `1.25e9` (10GbE) | network throughput score 정규화 분모. 25GbE 는 `3.125e9` |
-| `GPU_POLL_INTERVAL` | gpuobs 의 `patch-daemonset.yaml` | `5s` | NVML 폴링 주기. GPU 수가 많은 노드는 늘린다 |
-| gpuobs `nodeSelector` | gpuobs 의 `patch-daemonset.yaml` | `accelerator: nvidia` + opt-in 라벨 | gpuobs 를 GPU 노드로 한정하는 스케줄 라벨. GPU 노드 라벨 스킴이 다른 클러스터 (예: `nvidia.com/gpu.present`) 는 이 값을 맞춘다. non-GPU 노드 상주는 NVML init 실패 후 비활성 pod 만 남는 낭비다. GPU 노드의 `nvidia.com/gpu` taint 는 base toleration 이 허용한다 (#295) |
-| CUDA/NCCL 라이브러리 경로 | gpuobs 의 `patch-daemonset.yaml` (env) | (empty = 자동 순회) | 미지정 시 Debian multiarch 와 RHEL lib64 와 GPU Operator driver 컨테이너 후보를 순회해 첫 실존 경로에 attach 한다 (#296). 후보 밖 특수 경로만 `GPUOBS_CUDA_LIBCUDA_PATH` 와 `GPUOBS_NCCL_LIB_PATH` 로 고정한다 |
+| operator release 라벨 | 각 컴포넌트 `kustomization.yaml`의 `labels` | `kube-prometheus-stack` | operator의 `serviceMonitorSelector` / `ruleSelector`가 보는 라벨. `helm ls -n monitoring`의 release 이름과 일치해야 하며 어긋나면 메트릭과 rule이 조용히 누락된다. `includeSelectors: false`라 selector에는 주입되지 않는다 |
+| `PROMETHEUS_URL` | correlation과 rca-summarizer의 `patch-configmap.yaml` | in-cluster kube-prometheus-stack service | 타깃 클러스터의 Prometheus 주소. release 이름과 네임스페이스에 따라 service 명이 달라진다 |
+| `RECONCILE_INTERVAL` | correlation의 `patch-configmap.yaml` | `5m` | correlation 분석 cadence. series 수가 많은 대형 클러스터는 늘려 fetch 부하를 줄인다 |
+| `NIC_CAPACITY_BYTES_PER_SEC` | netobs의 `patch-daemonset.yaml` | `1.25e9` (10GbE) | network throughput score 정규화 분모. 25GbE는 `3.125e9` |
+| `GPU_POLL_INTERVAL` | gpuobs의 `patch-daemonset.yaml` | `5s` | NVML 폴링 주기. GPU 수가 많은 노드는 늘린다 |
+| gpuobs `nodeSelector` | gpuobs의 `patch-daemonset.yaml` | `accelerator: nvidia` + opt-in 라벨 | gpuobs를 GPU 노드로 한정하는 스케줄 라벨. GPU 노드 라벨 스킴이 다른 클러스터 (예: `nvidia.com/gpu.present`)는 이 값을 맞춘다. non-GPU 노드 상주는 NVML init 실패 후 비활성 pod만 남는 낭비다. GPU 노드의 `nvidia.com/gpu` taint는 base toleration이 허용한다 (#295) |
+| CUDA/NCCL 라이브러리 경로 | gpuobs의 `patch-daemonset.yaml` (env) | (empty = 자동 순회) | 미지정 시 Debian multiarch와 RHEL lib64와 GPU Operator driver 컨테이너 후보를 순회해 첫 실존 경로에 attach 한다 (#296). 후보 밖 특수 경로만 `GPUOBS_CUDA_LIBCUDA_PATH`와 `GPUOBS_NCCL_LIB_PATH`로 고정한다 |
 | 이미지 `newTag` | 각 `kustomization.yaml` | 현재 `VERSION` | `make bump` 이 overlays 전체를 자동 갱신하므로 손대지 않는다 |
-| control-plane 관측 포함 | 노드 라벨 (매니페스트 변경 없음) | 미포함 | control-plane 노드에 opt-in 라벨을 붙이면 netobs 가 배치된다 (#341, base 의 control-plane taint toleration 은 스케줄 허용만). apiserver 와 etcd 통신 관측이 열리고 master 의 hostNetwork pod 귀속은 cgroup 역매핑이 담당한다. etcd latency 에 민감한 환경은 라벨 미부여를 권고한다. gpuobs 는 GPU 가 없어 대상이 아니다 |
+| control-plane 관측 포함 | 노드 라벨 (매니페스트 변경 없음) | 미포함 | control-plane 노드에 opt-in 라벨을 붙이면 netobs가 배치된다 (#341, base의 control-plane taint toleration은 스케줄 허용만). apiserver와 etcd 통신 관측이 열리고 master의 hostNetwork pod 귀속은 cgroup 역매핑이 담당한다. etcd latency에 민감한 환경은 라벨 미부여를 권고한다. gpuobs는 GPU가 없어 대상이 아니다 |
 
 ## 절차
 
-1. 템플릿 복사. `<cluster>` 는 배포 스크립트에 넘길 overlay 이름이 된다.
+1. 템플릿 복사. `<cluster>`는 배포 스크립트에 넘길 overlay 이름이 된다.
 
    ```sh
    for comp in netobs gpuobs correlation rca-summarizer; do
@@ -50,20 +50,20 @@ kube-state-metrics 와 cadvisor 와 node_exporter 는 kube-prometheus-stack 번�
    grep -rn CHANGEME deploy/*/overlays/<cluster>/
    ```
 
-2. 위 변경값 표대로 `CHANGEME` 자리를 채우고 `kubectl kustomize deploy/<comp>/overlays/<cluster>` 로 렌더를 확인한다.
+2. 위 변경값 표대로 `CHANGEME` 자리를 채우고 `kubectl kustomize deploy/<comp>/overlays/<cluster>`로 렌더를 확인한다.
 
-3. 관측 대상 노드를 라벨링한다. netobs 는 opt-in 라벨, gpuobs 는 GPU 라벨까지 요구한다.
+3. 관측 대상 노드를 라벨링한다. netobs는 opt-in 라벨, gpuobs는 GPU 라벨까지 요구한다.
 
    ```sh
    kubectl --context <ctx> label nodes <node...> observability.netobs/enabled=true
    kubectl --context <ctx> label nodes <gpu-node...> accelerator=nvidia
    ```
 
-   dev overlay 를 쓰는 클러스터는 netobs 가 `observability.netobs/canary=true` 라벨 단독 opt-in 이라 (#312) 관측 대상 워커 전부에 canary 라벨을 부여한다. GPU 라벨은 gpuobs 전용이며 netobs 스케줄에 요구되지 않는다. control-plane 노드를 관측에 포함하려면 같은 opt-in 라벨을 붙인다 (#341, 위 변경값 표의 결정 기준 참고).
+   dev overlay를 쓰는 클러스터는 netobs가 `observability.netobs/canary=true` 라벨 단독 opt-in이라 (#312) 관측 대상 워커 전부에 canary 라벨을 부여한다. GPU 라벨은 gpuobs 전용이며 netobs 스케줄에 요구되지 않는다. control-plane 노드를 관측에 포함하려면 같은 opt-in 라벨을 붙인다 (#341, 위 변경값 표의 결정 기준 참고).
 
-4. GHCR pull secret 을 생성한다. namespace 는 netobs base 가 생성하지만 secret 을 먼저 두려면 namespace 를 선생성한다.
+4. GHCR pull secret을 생성한다. namespace는 netobs base가 생성하지만 secret을 먼저 두려면 namespace를 선생성한다.
 
-   cluster에 넣는 token은 pull 전용으로 따로 발급한다. 이 secret은 노드의 kubelet이 읽으므로 hostPID로 도는 agent 나 노드가 침해되면 유출될 수 있고, 그때 피해가 "비공개 이미지 읽기" 로 끝나게 하려는 것이다.
+   cluster에 넣는 token은 pull 전용으로 따로 발급한다. 이 secret은 노드의 kubelet이 읽으므로 hostPID로 도는 agent나 노드가 침해되면 유출될 수 있고, 그때 피해가 "비공개 이미지 읽기" 로 끝나게 하려는 것이다.
 
    - 개인 계정의 token을 넣지 않는다. pull 전용 계정을 만들어 이 프로젝트의 패키지 (`netobs-agent`, `gpuobs-agent`, `correlation-exporter`, `workload-injector`, `rca-summarizer`)에만 Read를 준다 (Package settings의 Manage access). 다른 패키지나 저장소 권한은 주지 않는다
    - token은 classic PAT에 scope `read:packages` 하나만 넣고 만료일을 둔다 (GHCR은 fine-grained token을 받지 않는다). `write:packages`, `delete:packages`, `repo`는 넣지 않는다. 쓰기 권한이 있으면 유출 시 이미지를 덮어쓸 수 있고 cluster는 그 이미지를 host 권한으로 실행한다
@@ -82,13 +82,13 @@ kube-state-metrics 와 cadvisor 와 node_exporter 는 kube-prometheus-stack 번�
 
    만료 전에 새 token으로 같은 명령을 `--dry-run=client -o yaml | kubectl apply -f -` 형태로 다시 적용해 교체한다. token이 만료되면 이미 떠 있는 pod는 영향이 없고, 이미지가 없는 노드로 옮겨 가는 pod가 `ImagePullBackOff`가 된다.
 
-5. 일괄 배포를 실행한다. preflight 가 context 연결과 CRD 와 release 라벨 정합을 fail-fast 로 점검하고, 의존 순서 배포 후 rollout 과 Prometheus 채택까지 검증한다.
+5. 일괄 배포를 실행한다. preflight가 context 연결과 CRD와 release 라벨 정합을 fail-fast로 점검하고, 의존 순서 배포 후 rollout과 Prometheus 채택까지 검증한다.
 
    ```sh
    make deploy-cluster ENV=<cluster> CONTEXT=<ctx>
    ```
 
-6. 배포 후 확인. 스크립트의 자동 검증 (netobs-agent target 과 recording rule 채택) 에 더해 다음을 수동 확인한다.
+6. 배포 후 확인. 스크립트의 자동 검증 (netobs-agent target과 recording rule 채택)에 더해 다음을 수동 확인한다.
 
    ```sh
    # 에이전트 target 이 모두 up 인지. 쿼리는 up{job=~"netobs-agent|gpuobs-agent"} 의 URL 인코딩으로,
@@ -133,7 +133,7 @@ kubectl -n ebpf-project get prometheusrule
 
 ## 문제 해결
 
-- preflight 가 release 라벨 불일치로 실패하면 `helm ls -n <monitoring-ns>` 의 release 이름을 각 overlay `labels` 에 반영한다
-- 메트릭이 비는데 target 은 up 이면 recording rule 채택을 확인한다 (`/api/v1/rules` 에 `netobs-gpuobs.*` 그룹 존재 여부)
+- preflight가 release 라벨 불일치로 실패하면 `helm ls -n <monitoring-ns>`의 release 이름을 각 overlay `labels`에 반영한다
+- 메트릭이 비는데 target은 up이면 recording rule 채택을 확인한다 (`/api/v1/rules`에 `netobs-gpuobs.*` 그룹 존재 여부)
 - `ImagePullBackOff`면 `ghcr-creds` secret과 token의 scope (`read:packages`), 만료 여부, pull 계정의 패키지별 Read 권한을 확인한다
-- gpuobs pod 가 스케줄되지 않으면 GPU 노드 라벨 2종 (`accelerator=nvidia`, `observability.netobs/enabled=true`) 을 확인한다
+- gpuobs pod가 스케줄되지 않으면 GPU 노드 라벨 2종 (`accelerator=nvidia`, `observability.netobs/enabled=true`)을 확인한다

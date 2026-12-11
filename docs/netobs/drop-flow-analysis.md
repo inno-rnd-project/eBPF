@@ -1,16 +1,16 @@
 # drop flow 5-tuple 분석 가이드
 
-`netobs_drop_events_flow_total` 메트릭과 `NetObsDropBurst` alert로 packet drop의 정확한 5-tuple flow를 식별하는 운영 워크플로다. 본 도구는 #64에서 도입되었으며 기존 `netobs_drop_events_labeled_total` 의 workload 단위 emit 을 보완해 connection 단위 진단을 즉시 가능하게 한다.
+`netobs_drop_events_flow_total` 메트릭과 `NetObsDropBurst` alert로 packet drop의 정확한 5-tuple flow를 식별하는 운영 워크플로다. 본 도구는 #64에서 도입되었으며 기존 `netobs_drop_events_labeled_total`의 workload 단위 emit을 보완해 connection 단위 진단을 즉시 가능하게 한다.
 
 ## 메트릭 카탈로그
 
 - `netobs_drop_events_flow_total{node, src_namespace, src_workload, src_pod, traffic_scope, direction, drop_reason, drop_category, protocol, src_ip, src_port, dst_ip, dst_port, ip_version}` counter. drop event의 5-tuple flow context emit
 - `netobs_drop_last_timestamp_seconds{node, src_namespace, src_workload, src_pod, traffic_scope, direction, drop_reason, drop_category, protocol, src_ip, src_port, dst_ip, dst_port, ip_version}` gauge (#142). 각 flow의 가장 최근 drop 발생 시각을 wall-clock unix seconds로 노출한다. counter rate가 잃는 "원인이 언제 발생했는가" 정보를 보존하며 `netobs_drop_events_flow_total`과 같은 `DropFlowGuard`(namespace allow-list와 flow 수 상한)를 거쳐 emit된다
-- `netobs_drop_burst:rate1m{src_namespace, src_pod, src_ip, src_port, dst_ip, dst_port, protocol, drop_reason, drop_category}` recording rule. 1분 윈도우 rate 산출. evaluation interval 30s, ServiceMonitor scrape interval (15s) 보다 충분히 긴 rate window로 sample 부족을 회피
+- `netobs_drop_burst:rate1m{src_namespace, src_pod, src_ip, src_port, dst_ip, dst_port, protocol, drop_reason, drop_category}` recording rule. 1분 윈도우 rate 산출. evaluation interval 30s, ServiceMonitor scrape interval (15s)보다 충분히 긴 rate window로 sample 부족을 회피
 
 ## 활성화 절차
 
-`netobs_drop_events_flow_total` 은 cardinality 위험이 크다. 운영자가 진단 대상 namespace를 명시 등록해야 emit이 시작된다.
+`netobs_drop_events_flow_total`은 cardinality 위험이 크다. 운영자가 진단 대상 namespace를 명시 등록해야 emit이 시작된다.
 
 ```sh
 # DaemonSet env로 namespace allow-list 주입
@@ -67,7 +67,7 @@ counter rate는 1분 윈도우 평균이라 burst가 정확히 언제 발생했�
 
 burst 시점의 다음 메트릭을 같은 시간대에 확인한다.
 
-- `gpuobs_device_pcie_rx_bytes_per_second` 와 `gpuobs_device_pcie_tx_bytes_per_second`: GPU 노드의 PCIe 포화 여부
+- `gpuobs_device_pcie_rx_bytes_per_second`와 `gpuobs_device_pcie_tx_bytes_per_second`: GPU 노드의 PCIe 포화 여부
 - `pod:cpu_throttle_score:5m`: src_pod의 cpu 압박
 - `pod:memory_pressure_score:5m`: src_pod의 메모리 압박
 - `correlation_noisy_neighbor_score{victim_pod=$src_pod}`: src_pod가 다른 워크로드의 영향을 받는지
@@ -82,7 +82,7 @@ kubectl apply -f test/injector-examples/network.yaml  # network 부하 inject �
 
 ## 문제 해결
 
-- **`netobs_drop_events_flow_total` 가 비어 있음**: `NETOBS_DROP_FLOW_ALLOW_NAMESPACES` 가 비어 있음. allow-list 등록 후 DaemonSet rollout 필요
+- **`netobs_drop_events_flow_total`이 비어 있음**: `NETOBS_DROP_FLOW_ALLOW_NAMESPACES`가 비어 있음. allow-list 등록 후 DaemonSet rollout 필요
 - **burst alert가 1분 이상 지속돼도 발화 안 함**: drop rate가 10/s 임계 미만이거나 sustain 시간이 alert rule의 `for: 1m` 조건을 만족하지 않음. 합성 시나리오로 검증하려면 iptables `-A FORWARD -d <pod_ip> -j DROP`으로 1분 이상 sustained drop 발생
 - **`0.0.0.0` 또는 빈 IP를 기대한 5-tuple series가 보이지 않음**: 정상 동작. `DropFlowGuard`가 socket bind 전 drop의 5-tuple을 등록 단계에서 거부하므로 해당 series는 `netobs_drop_events_flow_total`에 나타나지 않음
 - **allow-list에 있는 namespace인데 새 flow가 보이지 않음**: flow 수가 `NETOBS_DROP_FLOW_MAX_ACTIVE`에 도달해 거부된 경우. `netobs_flow_guard_rejected_total{guard="drop_flow"}`의 증가를 확인

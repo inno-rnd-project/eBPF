@@ -8,11 +8,11 @@ Pod-level GPU utilization 메트릭을 dev cluster에서 검증하는 회귀 가
 test/perf/pod-level-gpu/verify.sh
 ```
 
-스크립트가 자동으로 `pytorch-conv2d-bench` 워크로드를 적용하고 검증 직후 trap 으로 정리한다 (dev 클러스터 GPU 부하 상주 차단). 별도 옵션은 env 로 override 가능하다 (`GPUOBS_TIMEOUT`, `GPUOBS_POLL_INTERVAL`, `PROM_NAMESPACE`, `PROM_SVC`, `PROM_PORT`).
+스크립트가 자동으로 `pytorch-conv2d-bench` 워크로드를 적용하고 검증 직후 trap으로 정리한다 (dev 클러스터 GPU 부하 상주 차단). 별도 옵션은 env로 override 가능하다 (`GPUOBS_TIMEOUT`, `GPUOBS_POLL_INTERVAL`, `PROM_NAMESPACE`, `PROM_SVC`, `PROM_PORT`).
 
 ## 가드 단계
 
-- 1차 (fail-on-miss): `gpuobs_mig_mode` 와 `gpuobs_mps_active` 시리즈 가 둘 다 1 이상 emit 되는지 확인. 본 단계 통과는 self-health 메트릭 wire 정합 보장.
+- 1차 (fail-on-miss): `gpuobs_mig_mode`와 `gpuobs_mps_active` 시리즈가 둘 다 1 이상 emit 되는지 확인. 본 단계 통과는 self-health 메트릭 wire 정합 보장.
 - 2차 (fail-on-miss): `pytorch-conv2d-bench` 적용 후 `gpuobs_pod_utilization_percent{src_pod=~"pytorch-.*"}` 시리즈 1 이상 emit 대기 (timeout 기본 300s).
 - 3차 (warn-only): `pod:gpu_util_p95:5m` recording rule 산출 확인. 5분 윈도우 라 bench 가동 시간 부족 시 warn 처리.
 

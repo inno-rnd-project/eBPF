@@ -4,8 +4,8 @@ LoadScenario CRD와 reconciler 기반 자동 부하 시나리오의 운영 가�
 
 ## 적용 대상과 비목표
 
-- 적용 대상은 dev cluster 의 `environment=dev` 라벨 노드. 운영자가 매일 자정 또는 임의 schedule 로 합성 부하를 트리거 해 #89 의 z-score spike alert 와 #66 의 dominant cause 분석 회귀 가드 를 자동화 하는 흐름.
-- 비목표 는 prod cluster 자동 부하 (controller 자체 가 dev overlay 한정 배포), 실시간 부하 조정 (dynamic intensity tuning 은 별도 follow-up), multi controller HA replicas (leader election 으로 단일 active 만 허용), LoadScenario dependency graph (다른 LoadScenario 완료 후 trigger), admission webhook 기반 차단 (cluster label gate 만 으로 충분 하다는 판단).
+- 적용 대상은 dev cluster의 `environment=dev` 라벨 노드. 운영자가 매일 자정 또는 임의 schedule로 합성 부하를 트리거 해 #89의 z-score spike alert와 #66의 dominant cause 분석 회귀 가드를 자동화하는 흐름.
+- 비목표는 prod cluster 자동 부하 (controller 자체가 dev overlay 한정 배포), 실시간 부하 조정 (dynamic intensity tuning은 별도 follow-up), multi controller HA replicas (leader election으로 단일 active만 허용), LoadScenario dependency graph (다른 LoadScenario 완료 후 trigger), admission webhook 기반 차단 (cluster label gate만 으로 충분 하다는 판단).
 
 ## CRD spec 필드
 
@@ -13,7 +13,7 @@ LoadScenario CRD와 reconciler 기반 자동 부하 시나리오의 운영 가�
 |---|---|---|---|
 | `spec.schedule` | string | 필수 | cron 5필드(`0 0 * * *`는 매일 자정) 또는 descriptor(`@every 1m`, `@daily`). `spec.scoreTrigger`를 설정하면 score 평가 주기로 쓰인다 |
 | `spec.kind` | enum | 필수 | `cpu`, `memory`, `network`, `gpu` 중 하나 |
-| `spec.duration` | metav1.Duration | 필수 | 1 회 부하 인가 시간 (`30s`, `5m`, max `30m`) |
+| `spec.duration` | metav1.Duration | 필수 | 1회 부하 인가 시간 (`30s`, `5m`, max `30m`) |
 | `spec.intensity` | string | 필수 | kind별 단위(cpu: `500m`, memory: `512Mi`, network: `100M`, gpu: 목표 점유율 percent `80`) |
 | `spec.targetRef.namespace` | string | 필수 | 부하 대상 Pod namespace |
 | `spec.targetRef.name` | string | 필수 | 부하 대상 Pod 이름 |
@@ -43,13 +43,13 @@ LoadScenario CRD와 reconciler 기반 자동 부하 시나리오의 운영 가�
 
 ## concurrencyPolicy 운영적 의미
 
-- `Forbid` 는 진행 중 injection 의 lock 이 해제 될 때까지 다음 run 을 skip 한다. 가장 안전한 기본값. lock 충돌 은 `Scheduled` condition 의 `ForbidLockHeld` reason 으로 status 에 기록 된다.
-- `Replace` 는 진행 중 injection 의 lock 을 강제 해제 한 뒤 새 run 을 트리거 한다. 같은 target 의 이전 부하 가 진행 중 이라도 즉시 새 부하 로 전환. 운영 의도 가 명확 할 때 만 사용.
-- `Allow` 는 다른 target 의 진행 중 injection 과 병행 가능 하지만 동일 target 의 동시 Allow 는 AcquireLock 자체 가 차단 한다. 다수 LoadScenario 가 서로 다른 target 을 동시 부하 할 때 유용.
+- `Forbid`는 진행 중 injection의 lock이 해제될 때까지 다음 run을 skip 한다. 가장 안전한 기본값. lock 충돌은 `Scheduled` condition의 `ForbidLockHeld` reason으로 status에 기록 된다.
+- `Replace`는 진행 중 injection의 lock을 강제 해제 한 뒤 새 run을 트리거한다. 같은 target의 이전 부하가 진행 중 이라도 즉시 새 부하로 전환. 운영 의도 가 명확할 때 만 사용.
+- `Allow`는 다른 target의 진행 중 injection과 병행 가능하지만 동일 target의 동시 Allow는 AcquireLock 자체가 차단한다. 다수 LoadScenario가 서로 다른 target을 동시에 부하를 걸 때 유용.
 
 ## spikeAlertAssertion 발화 관측 기록 흐름
 
-`spec.spikeAlertAssertion = true` 이면 controller 가 부하 종료 후 5 분 polling window 동안 prometheus 의 ALERTS 시리즈 를 30 초 간격 으로 query 한다. 다음 4 종 alert 중 1 종 이라도 `firing` 상태 면 hit 로 기록 된다.
+`spec.spikeAlertAssertion = true`이면 controller가 부하 종료 후 5분 polling window 동안 prometheus의 ALERTS 시리즈를 30초 간격으로 query 한다. 다음 4종 alert 중 1종 이라도 `firing` 상태 면 hit로 기록 된다.
 
 - `GPUUtilSpikeDetected`
 - `NetworkDropSpikeDetected`
@@ -62,10 +62,10 @@ hit한 alertname 목록은 `status.lastObservedSpikeAlerts`에 기록되고 `con
 
 ## prod cluster 차단 메커니즘
 
-prod cluster 자동 부하 인가 를 차단 하기 위해 2 layer 가드 가 적용 된다.
+prod cluster 자동 부하 인가 를 차단하기 위해 2 layer 가드가 적용된다.
 
 - Layer 1 (코드): controller가 reconcile을 호출할 때마다 `safety.CheckClusterLabel`로 `INJECTOR_ALLOW_CLUSTER_LABEL`(기본 `environment=dev`) 라벨이 붙은 Node가 있는지 확인한다. 없으면 `Ready` condition을 `False`(reason `ClusterLabelGate`)로 기록하고 run을 시작하지 않으며 5분 뒤 다시 확인한다
-- Layer 2 (배포): injector overlay 자체 가 dev only (`deploy/injector/overlays/dev/` 만 존재, prod 부재). prod cluster 에 운영자 가 의도적 으로 적용 할 수 없는 구조.
+- Layer 2 (배포): injector overlay 자체가 dev only (`deploy/injector/overlays/dev/`만 존재, prod 부재). prod cluster에 운영자가 의도적으로 적용할 수 없는 구조.
 
 ## 허용 namespace 추가와 RBAC 검사
 
@@ -167,9 +167,9 @@ spec:
   maxFailures: 3
 ```
 
-## examples 디렉토리 활용
+## examples 디렉터리 활용
 
-위 inline 샘플은 빠른 참조용이고, `kubectl apply`로 바로 쓸 수 있는 base manifest는 `deploy/injector/examples/`에 따로 정리되어 있다(#118). 운영자가 새 LoadScenario CR을 작성할 때 이 디렉토리의 yaml을 복사해 `targetRef`와 `schedule`만 운영 환경에 맞게 고치면 바로 적용할 수 있다.
+위 inline 샘플은 빠른 참조용이고, `kubectl apply`로 바로 쓸 수 있는 base manifest는 `deploy/injector/examples/`에 따로 정리되어 있다(#118). 운영자가 새 LoadScenario CR을 작성할 때 이 디렉터리의 yaml을 복사해 `targetRef`와 `schedule`만 운영 환경에 맞게 고치면 바로 적용할 수 있다.
 
 ### 추천 base 매트릭스
 
@@ -187,11 +187,11 @@ spec:
 
 ### 운영자 워크플로우
 
-- `deploy/injector/examples/` 의 추천 base yaml을 운영 환경의 임시 디렉토리로 복사
+- `deploy/injector/examples/`의 추천 base yaml을 운영 환경의 임시 디렉터리로 복사
 - `targetRef.namespace`와 `targetRef.name`을 실제 부하 인가 대상 Pod로 정정
-- `schedule` 의 cron 표현식을 운영 의도에 맞춰 조정 (`@every 1m` 같은 짧은 schedule은 dev cluster 검증 한정)
+- `schedule`의 cron 표현식을 운영 의도에 맞춰 조정 (`@every 1m` 같은 짧은 schedule은 dev cluster 검증 한정)
 - `intensity`의 안전 상한(cpu 4000m, memory 2Gi, network 1000M, gpu 점유율 100)을 넘지 않게 정정
-- `kubectl apply -f <정정한-yaml>` 적용 후 `kubectl get loadscenario -n <namespace>` 로 controller reconcile 진입 확인
+- `kubectl apply -f <정정한-yaml>` 적용 후 `kubectl get loadscenario -n <namespace>`로 controller reconcile 진입 확인
 - `status.lastScheduleTime`과 `status.lastSuccessfulRunTime` 갱신으로 정상 동작 확인
 
 ## 문제 해결
@@ -212,9 +212,9 @@ spec:
 
 부하가 z-score spike alert 임계(#89의 stddev 기반)를 넘기지 못한 상태다. 기록 전용 계약이라 이 경우에도 run은 성공으로 집계된다. 가능성은 다음과 같다.
 
-- `spec.intensity` 가 baseline 변동 보다 작음. intensity 를 더 높여 재시도 (단 safety.CheckIntensity 상한 내)
-- `spec.duration` 이 너무 짧아 (예: 30 초 미만) baseline 갱신 전 부하 종료. duration 을 1 분 이상 으로 조정
-- z-score baseline 의 stddev 가 이미 큰 환경 (이미 다른 합성 부하 가 상주 중). 다른 부하 정리 후 재시도
+- `spec.intensity`가 baseline 변동보다 작음. intensity를 더 높여 재시도 (단 safety.CheckIntensity 상한 내)
+- `spec.duration`이 너무 짧아 (예: 30초 미만) baseline 갱신 전 부하 종료. duration을 1분 이상으로 조정
+- z-score baseline의 stddev가 이미 큰 환경 (이미 다른 합성 부하가 상주 중). 다른 부하 정리 후 재시도
 
 ### LoadScenarioConsecutiveFailures
 

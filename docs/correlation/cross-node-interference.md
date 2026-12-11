@@ -6,11 +6,11 @@
 
 ## 입도 정책
 
-이 layer는 **node 단위로만 분석한다**. pod-level noisy neighbor 메트릭, `PodIdentity`, `NoisyNeighbor`, `neighborLabels` 셋과는 독립이다. 동일 cycle에서 두 입도가 같은 데이터를 두 번 산출하지 않도록 pair enumeration과 selection도 독립 함수 (`EnumerateNodePairs`, `SelectTopNCrossNode`) 로 둔다.
+이 layer는 **node 단위로만 분석한다**. pod-level noisy neighbor 메트릭, `PodIdentity`, `NoisyNeighbor`, `neighborLabels` 셋과는 독립이다. 동일 cycle에서 두 입도가 같은 데이터를 두 번 산출하지 않도록 pair enumeration과 selection도 독립 함수 (`EnumerateNodePairs`, `SelectTopNCrossNode`)로 둔다.
 
 ## dimension 의미
 
-기존 pod-level 4 dimension (`cpu`, `memory`, `network`, `gpu`) 에 대응하는 노드 단위 score 4종을 입력으로 쓴다. `correlation_cross_node_score`의 `dimension` 라벨은 이 4종 값으로 emit되며 `classifyDimension` 휴리스틱이 그대로 재사용된다. cross-node correlator는 이 4종 dimension score를 직접 입력으로 쓴다 (`Config.CrossNodeMetrics` 필드 참고). 통합 score (`node:pressure_score:5m`)는 운영자가 노드 단위 압박을 dashboard나 수동 query에서 단일 시계열로 바로 보기 위한 보조 시리즈로만 노출한다.
+기존 pod-level 4 dimension (`cpu`, `memory`, `network`, `gpu`)에 대응하는 노드 단위 score 4종을 입력으로 쓴다. `correlation_cross_node_score`의 `dimension` 라벨은 이 4종 값으로 emit되며 `classifyDimension` 휴리스틱이 그대로 재사용된다. cross-node correlator는 이 4종 dimension score를 직접 입력으로 쓴다 (`Config.CrossNodeMetrics` 필드 참고). 통합 score (`node:pressure_score:5m`)는 운영자가 노드 단위 압박을 dashboard나 수동 query에서 단일 시계열로 바로 보기 위한 보조 시리즈로만 노출한다.
 
 ## recording rule 정의
 
@@ -31,7 +31,7 @@
 
 - `EnumerateNodePairs(items []LabeledSeries) []NodePair`: `node` 라벨 한정 시계열을 입력받아 `victim_node != suspect_node`인 페어만 생성한다. 방향은 suspect (압박 score)에서 victim (latency)으로 가는 한 방향만 만든다. 노드 쌍은 dev cluster 4노드 기준 12개이고 여기에 압박 score 4종이 곱해져 48 페어가 되며, 노드 수가 제한적이라 cardinality 부담이 거의 없다.
 - `SelectTopNCrossNode(results []CorrelationResult, topN int) []NodeInterference`: `(victim_node, dimension)` 그룹화 후 `(victim_node, suspect_node, dimension)` 단일 키 로 max score dedup해 rank 부여한다. `victim_node == suspect_node`는 enumerate 단에서 이미 제외되어 selection에서는 별도 가드가 불요하다.
-- `CorrelationResult.IsCrossNode`: caller 가 same-node와 cross-node 결과를 동일 슬라이스에서 분기 식별 가능하도록 한다. exporter 가 본 플래그 로 emit 메트릭을 분기한다.
+- `CorrelationResult.IsCrossNode`: caller가 same-node와 cross-node 결과를 동일 슬라이스에서 분기 식별 가능하도록 한다. exporter가 본 플래그로 emit 메트릭을 분기한다.
 
 ## 메트릭 카탈로그
 
@@ -39,7 +39,7 @@
 correlation_cross_node_score{victim_node, suspect_node, dimension}
 ```
 
-dimension 라벨 4종 × 노드 페어 수 (n × (n-1)) 로 cardinality 가 cap된다. dev cluster 4 노드 기준 48 series, prod 16 노드 가정 시 960 series 로 series 폭주 위험 이 없다. 기존 `correlation_noisy_neighbor_*` 메트릭 셋 은 변경 없이 그대로 emit 된다.
+dimension 라벨 4종 × 노드 페어 수 (n × (n-1))로 cardinality가 cap된다. dev cluster 4 노드 기준 48 series, prod 16 노드 가정 시 960 series로 series 폭주 위험 이 없다. 기존 `correlation_noisy_neighbor_*` 메트릭 셋 은 변경 없이 그대로 emit 된다.
 
 ## 활성 정책
 
@@ -54,7 +54,7 @@ dashboard drill-down navigation (#87), 시간대별 추이 분석 (#88), z-score
 
 ## API 활용
 
-`correlation-exporter`가 `/api/v1/cross-node-interference` endpoint로 cross-node interference snapshot을 JSON으로 노출한다 (#119). 외부 시스템 (운영 자동화 등)이 이 endpoint를 polling하면 Prometheus query를 다시 계산하지 않고 in-memory snapshot을 쓸 수 있다. dashboard 의 `Top cross-node interference` panel 도 동일 데이터 셋 을 표 형식 으로 표시 한다.
+`correlation-exporter`가 `/api/v1/cross-node-interference` endpoint로 cross-node interference snapshot을 JSON으로 노출한다 (#119). 외부 시스템 (운영 자동화 등)이 이 endpoint를 polling하면 Prometheus query를 다시 계산하지 않고 in-memory snapshot을 쓸 수 있다. dashboard의 `Top cross-node interference` panel도 동일 데이터 셋 을 표 형식으로 표시한다.
 
 ### query 파라미터
 
@@ -98,13 +98,13 @@ dashboard drill-down navigation (#87), 시간대별 추이 분석 (#88), z-score
 
 ### curl 예시
 
-특정 victim node 의 모든 suspect 조회:
+특정 victim node의 모든 suspect 조회:
 
 ```sh
 curl -sf "http://correlation-exporter.ebpf-project:9830/api/v1/cross-node-interference?victim_node=gpu" | jq
 ```
 
-특정 dimension 의 TopN (rank 5 이내) 만 조회:
+특정 dimension의 TopN (rank 5 이내)만 조회:
 
 ```sh
 curl -sf "http://correlation-exporter.ebpf-project:9830/api/v1/cross-node-interference?dimension=cpu&rank_max=5" | jq
@@ -122,4 +122,4 @@ curl -sf "http://correlation-exporter.ebpf-project:9830/api/v1/cross-node-interf
 
 ## 검증
 
-dev cluster의 한 노드 (`ebpf-worker1`) 에 workload-injector cpu Kind 부하를 인가하고 다른 노드 (`gpu` 또는 `ebpf-worker2`) 에 latency-sensitive workload를 두어 `correlation_cross_node_score{victim_node="gpu",suspect_node="ebpf-worker1",dimension="cpu"}` 가 임계 (`test/perf/cross-node/verify.sh` 의 `CROSS_NODE_THRESHOLD` 기본값 0.3) 이상으로 산정되는지 회귀 가드한다. `victim_node == suspect_node`인 시리즈가 0 개임을 함께 확인한다. `verify.sh`의 3차 가드는 `/api/v1/cross-node-interference` endpoint의 정상 응답과 JSON schema 정합도 fail-on-miss로 검증한다 (#119). 가드 통과 직후 두 워크로드는 `kubectl delete`로 정리해 dev cluster 상주를 회피한다.
+dev cluster의 한 노드 (`ebpf-worker1`)에 workload-injector cpu Kind 부하를 인가하고 다른 노드 (`gpu` 또는 `ebpf-worker2`)에 latency-sensitive workload를 두어 `correlation_cross_node_score{victim_node="gpu",suspect_node="ebpf-worker1",dimension="cpu"}`가 임계 (`test/perf/cross-node/verify.sh`의 `CROSS_NODE_THRESHOLD` 기본값 0.3) 이상으로 산정되는지 회귀 가드한다. `victim_node == suspect_node`인 시리즈가 0 개임을 함께 확인한다. `verify.sh`의 3차 가드는 `/api/v1/cross-node-interference` endpoint의 정상 응답과 JSON schema 정합도 fail-on-miss로 검증한다 (#119). 가드 통과 직후 두 워크로드는 `kubectl delete`로 정리해 dev cluster 상주를 회피한다.

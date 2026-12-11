@@ -18,7 +18,7 @@
 | `rcv_app` | `tcp_recvmsg` | established 이후 app이 데이터를 읽기까지의 pickup 대기 | `ts_established` |
 | `ack_wait` | `tcp_send_ack` | 받은 데이터를 ACK하기까지의 대기(#197). 아래 절 참고 | `ts_data` |
 
-`rcv_demux`는 `tcp_v4_do_rcv` 진입 시점에 `ts_l3`를 now로 재설정해 `rcv_established`의 기준점을 매번 갱신한다. early demux로 `tcp_v4_rcv`가 직전에 stash한 경우만 L3 진입부터 demux까지 (`NETOBS_RCV_DEMUX_MAX_NS` 1ms 이내) 를 `rcv_demux` latency로 측정하고, 그 외에는 0이다. `rcv_established`는 do_rcv부터 established까지의 커널 RX 처리 시간을 산정하고 `ts_established`를 갱신하며, `rcv_app`이 그 기준으로 app pickup 대기를 산정한 뒤 `recv_starts` entry를 cleanup한다. `stash_recv_l3`와 `rcv_demux`는 `ts_l3`만 갱신하고 `ts_established`를 보존해, 고트래픽 환경에서 app read 이전 도착한 다음 패킷이 app pickup 측정 기준을 0으로 날리지 않게 한다.
+`rcv_demux`는 `tcp_v4_do_rcv` 진입 시점에 `ts_l3`를 now로 재설정해 `rcv_established`의 기준점을 매번 갱신한다. early demux로 `tcp_v4_rcv`가 직전에 stash한 경우만 L3 진입부터 demux까지 (`NETOBS_RCV_DEMUX_MAX_NS` 1ms 이내)를 `rcv_demux` latency로 측정하고, 그 외에는 0이다. `rcv_established`는 do_rcv부터 established까지의 커널 RX 처리 시간을 산정하고 `ts_established`를 갱신하며, `rcv_app`이 그 기준으로 app pickup 대기를 산정한 뒤 `recv_starts` entry를 cleanup한다. `stash_recv_l3`와 `rcv_demux`는 `ts_l3`만 갱신하고 `ts_established`를 보존해, 고트래픽 환경에서 app read 이전 도착한 다음 패킷이 app pickup 측정 기준을 0으로 날리지 않게 한다.
 
 ## `ack_wait`의 측정 범위
 
@@ -40,7 +40,7 @@ payload 없는 순수 ACK는 기준점을 찍지 않는다. 찍으면 유휴 연
 
 ## tcp_v4_rcv의 sk 복원
 
-`tcp_v4_rcv`는 socket lookup 이전 단계라 sock 인자가 없다. #141은 `skb->sk` (early demux 결과) 로 sock을 복원해 `socket_cookie`를 얻는다. established 연결은 early demux로 `skb->sk`가 채워져 있어 `ts_l3` stash가 가능하고, 신규 SYN이나 listen socket처럼 `skb->sk`가 null인 케이스는 stash를 skip한다. `ts_l3`가 부재하면 `rcv_demux`와 `rcv_established`가 `latency_us=0`으로 자연 fallback한다.
+`tcp_v4_rcv`는 socket lookup 이전 단계라 sock 인자가 없다. #141은 `skb->sk` (early demux 결과)로 sock을 복원해 `socket_cookie`를 얻는다. established 연결은 early demux로 `skb->sk`가 채워져 있어 `ts_l3` stash가 가능하고, 신규 SYN이나 listen socket처럼 `skb->sk`가 null인 케이스는 stash를 skip한다. `ts_l3`가 부재하면 `rcv_demux`와 `rcv_established`가 `latency_us=0`으로 자연 fallback한다.
 
 ## Pod 귀속
 
@@ -54,6 +54,6 @@ payload 없는 순수 ACK는 기준점을 찍지 않는다. 찍으면 유휴 연
 
 - `rcv_demux`는 early demux로 `skb->sk`가 채워진 established 연결만 L3 진입 기준 latency를 갖고, cross-node forwarding처럼 early demux가 없는 경로에서는 0이다. 이 경우에도 `rcv_established`는 do_rcv 기준으로 정상 측정된다.
 - `rcv_app`은 "커널 내부 처리 시간"이 아니라 socket 수신 큐 대기와 app 스케줄 지연을 합친 app pickup 대기다. 한 socket에 여러 패킷이 도착하면 마지막 established 시각 기준이라 근사값이다.
-- `socket_cookie`는 socket 종료 후 재할당될 수 있어, `rcv_app`이 cleanup하기 전 socket이 닫히면 stale entry가 남는다. `rcv_app`의 `ts_established` 차분이 `NETOBS_RCV_STALE_NS` (10s) 를 넘으면 stale로 간주해 latency를 채택하지 않고, `rcv_demux`가 다음 패킷에서 기준점을 재설정한다.
+- `socket_cookie`는 socket 종료 후 재할당될 수 있어, `rcv_app`이 cleanup하기 전 socket이 닫히면 stale entry가 남는다. `rcv_app`의 `ts_established` 차분이 `NETOBS_RCV_STALE_NS` (10s)를 넘으면 stale로 간주해 latency를 채택하지 않고, `rcv_demux`가 다음 패킷에서 기준점을 재설정한다.
 - pod 단위 histogram(`netobs_pod_stage_latency_labeled_seconds`)도 수신 stage 5종을 Observe한다(#442). 다만 이 메트릭은 `src_pod` 라벨 기준이고 ingress event의 src는 송신 측 peer다. 그래서 송신 측이 pod일 때만 기록되며, 수신 pod를 기준으로 묶으려면 `dst_pod_uid`(`POD_FLOW_DST_UID_ALLOW_NAMESPACES`에 등록한 namespace에서만 채워짐)를 써야 한다.
 - `recv_starts` 맵의 `max_entries`는 정적 8192 고정이며 다수 동시 socket 환경에서 LRU eviction으로 일부 stage의 기준점이 유실될 수 있다.

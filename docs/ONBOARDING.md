@@ -59,7 +59,7 @@ GPU가 유휴 상태인데 그 원인이 PCIe 점유인지 network pressure인�
 
 ### 시나리오 2. Drop spike 추적
 
-네트워크 패킷 drop이 급증한 시점과 지점 (node와 pod) 과 원인 (drop reason) 을 특정하는 흐름이다.
+네트워크 패킷 drop이 급증한 시점과 지점 (node와 pod)과 원인 (drop reason)을 특정하는 흐름이다.
 
 | 단계 | action |
 |---|---|
@@ -76,7 +76,7 @@ GPU가 유휴 상태인데 그 원인이 PCIe 점유인지 network pressure인�
 |---|---|
 | 1. 진입점 식별 | dashboard의 `Capacity trends` row의 4 도메인 (GPU utilization과 network throughput과 CPU throttle과 memory pressure) heatmap에서 요일과 시간대 패턴 관찰 |
 | 2. dashboard drill-down | 각 도메인의 4주 시간대 trend overlay와 30일 baseline 대비 z-score panel에서 추세 이탈 시점 확인 |
-| 3. cross-reference | `Resource anomaly spike` row의 5분 z-score (7일 baseline 대비) 와 비교해 단기 spike와 장기 추세를 구분 |
+| 3. cross-reference | `Resource anomaly spike` row의 5분 z-score (7일 baseline 대비)와 비교해 단기 spike와 장기 추세를 구분 |
 | 4. follow-up docs | [capacity-trends.md](observability/capacity-trends.md)의 z-score 임계의 운영적 의미와 알림 4종 발화 조건과 [resource-anomaly-spike.md](observability/resource-anomaly-spike.md)의 단기 spike 해석 참조 |
 
 ## 기존 docs 영역별 색인
@@ -101,7 +101,7 @@ GPU가 유휴 상태인데 그 원인이 PCIe 점유인지 network pressure인�
 
 - [pod-level-gpu.md](gpuobs/pod-level-gpu.md): Pod-level GPU utilization 운영 가이드
 - [cuda-sync-latency.md](gpuobs/cuda-sync-latency.md): CUDA stream / event 동기화 latency 운영 가이드
-- [rtx-thermal-correlation.md](gpuobs/rtx-thermal-correlation.md): RTX consumer GPU의 thermal과 power와 clock 상관 분석 운영 가이드
+- [rtx-thermal-correlation.md](gpuobs/rtx-thermal-correlation.md): RTX consumer GPU thermal, power, clock 상관 분석 운영 가이드
 - [dcgm-nccl-integration.md](gpuobs/dcgm-nccl-integration.md): NVIDIA DCGM과 NCCL profiling 인터페이스 통합
 
 ### correlation (간섭 상관 분석)

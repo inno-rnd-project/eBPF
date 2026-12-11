@@ -15,7 +15,7 @@ test/security/injector-isolation/verify.sh
 KUBE_CONTEXT=<ctx> test/security/injector-isolation/verify.sh
 ```
 
-pod 생성 시도는 전부 `--dry-run=server`다. 인가와 admission (PSA, ResourceQuota)은 실제로 거치지만 객체는 남지 않으므로 운영 중인 cluster 에서도 부작용이 없다.
+pod 생성 시도는 전부 `--dry-run=server`다. 인가와 admission (PSA, ResourceQuota)은 실제로 거치지만 객체는 남지 않으므로 운영 중인 cluster에서도 부작용이 없다.
 
 ## 검사 항목
 

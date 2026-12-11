@@ -6,9 +6,9 @@
 
 본 가이드는 capacity planning 의사결정 흐름의 3 단계 시나리오를 따른다.
 
-- 1단계 패턴 식별: heatmap 패널에서 매주 반복되는 요일과 시간대 패턴 (예: 매주 월요일 오전 9시 GPU spike) 을 색상 농도로 확인
-- 2단계 이상 감지: z-score 패널에서 30일 baseline 대비 `|z| > 3` 임계 (정규분포 99.7% 신뢰구간 outside) 를 자동 highlight 해 normal shift 벗어난 시점을 식별
-- 3단계 원인 추적: heatmap과 overlay 패널의 drill-down link (#87 표준 URL 패턴) 로 `netobs-overview` 또는 `gpuobs-overview` 또는 `correlation-overview` 진입해 noisy neighbor 식별. z-score 패널은 추가로 `rca-summarizer` 역방향 link로 RCA 요약 진입 경로도 제공. 본 row 의 패널은 cluster scope 라 시간 범위만 전파되고 node나 pod 단위 필터는 target dashboard 에서 재선택
+- 1단계 패턴 식별: heatmap 패널에서 매주 반복되는 요일과 시간대 패턴 (예: 매주 월요일 오전 9시 GPU spike)을 색상 농도로 확인
+- 2단계 이상 감지: z-score 패널에서 30일 baseline 대비 `|z| > 3` 임계 (정규분포 99.7% 신뢰구간 outside)를 자동 highlight 해 normal shift 벗어난 시점을 식별
+- 3단계 원인 추적: heatmap과 overlay 패널의 drill-down link (#87 표준 URL 패턴)로 `netobs-overview` 또는 `gpuobs-overview` 또는 `correlation-overview` 진입해 noisy neighbor 식별. z-score 패널은 추가로 `rca-summarizer` 역방향 link로 RCA 요약 진입 경로도 제공. 본 row의 패널은 cluster scope라 시간 범위만 전파되고 node나 pod 단위 필터는 target dashboard에서 재선택
 
 ## 패널 구성
 
@@ -27,7 +27,7 @@
 - Y축: 요일 (일-토)
 - 색상: `Spectral` 8-step 스케일 (낮은 값은 파랑, 높은 값은 빨강)
 - cell 단위 hover 시 정확한 값과 시간대 노출
-- Grafana의 `calculate=true` 와 `timezone: Asia/Seoul` 설정으로 PromQL의 UTC 9시간 offset이 KST로 자동 보정
+- Grafana의 `calculate=true`와 `timezone: Asia/Seoul` 설정으로 PromQL의 UTC 9시간 offset이 KST로 자동 보정
 
 ## z-score 임계의 운영적 의미
 
@@ -44,9 +44,9 @@ z-score는 `clamp(-5, 5)`로 시각화 안정성을 위해 산출 범위가 제�
 
 본 패널 군은 Prometheus의 UTC 기준 시계열을 Grafana의 panel-level `timezone: Asia/Seoul` 설정으로 KST 변환해 표시한다.
 
-- recording rule (`deploy/gpuobs/base/prometheus-rule-capacity-anomaly.yaml`) 의 PromQL은 UTC 그대로 산정
+- recording rule (`deploy/gpuobs/base/prometheus-rule-capacity-anomaly.yaml`)의 PromQL은 UTC 그대로 산정
 - heatmap과 overlay 패널의 `timezone: Asia/Seoul` 옵션으로 X축 시간대를 KST로 자동 변환
-- alert rule (`GPUUtilAnomalyDetected` 등) 의 firing 시각은 Alertmanager의 timezone 설정 따름
+- alert rule (`GPUUtilAnomalyDetected` 등)의 firing 시각은 Alertmanager의 timezone 설정 따름
 
 ## 4주 미만 운영 cluster의 graceful degradation
 
@@ -72,8 +72,8 @@ Prometheus retention은 40일이다 (`deploy/monitoring/prometheus-retention-pat
 
 본 capacity-trends row의 패턴은 다음 절차로 확장 가능하다.
 
-- `deploy/gpuobs/base/prometheus-rule-capacity-anomaly.yaml`의 `netobs-gpuobs.capacity-trends.recording` group에 신규 record 2종 추가 (`cluster:<domain>_1h_avg` 와 `cluster:<domain>_zscore:1h`)
-- `deploy/dashboards/overview.json`의 Capacity trends row (id 600) 에 신규 panel 3종 추가 (heatmap + overlay + z-score, id 613-615 부터 +3 씩 증가)
+- `deploy/gpuobs/base/prometheus-rule-capacity-anomaly.yaml`의 `netobs-gpuobs.capacity-trends.recording` group에 신규 record 2종 추가 (`cluster:<domain>_1h_avg`와 `cluster:<domain>_zscore:1h`)
+- `deploy/dashboards/overview.json`의 Capacity trends row (id 600)에 신규 panel 3종 추가 (heatmap + overlay + z-score, id 613-615부터 +3 씩 증가)
 - `deploy/gpuobs/base/prometheus-rule-alerts.yaml`에서 기존 `*AnomalyDetected` 4종이 있는 `netobs-gpuobs.self-health.alerts` group에 신규 alert 1종 추가 (`<Domain>AnomalyDetected`, severity warning, component `<domain>-capacity`)
 - `test/perf/capacity-trends/verify.sh`의 `AVG_RECORDS`, `ZSCORE_RECORDS`, `ALERTS` 배열 갱신
 
@@ -81,5 +81,5 @@ Prometheus retention은 40일이다 (`deploy/monitoring/prometheus-retention-pat
 
 - 미래 예측 (forecasting): linear regression, holt-winters 같은 예측 모델은 본 이슈 범위 밖. PromQL의 `predict_linear` 활용한 단순 선형 외삽은 별도 follow-up 이슈로 위임
 - disk 도메인: netobs / gpuobs agent가 disk 메트릭 미지원이므로 node-exporter 통합 follow-up 이슈에 위임
-- Pod 단위 GPU utilization heatmap: RTX 3090 NVML 비지원 환경 제약으로 device scope (`gpuobs_device_utilization_percent`) 만 적용
+- Pod 단위 GPU utilization heatmap: RTX 3090 NVML 비지원 환경 제약으로 device scope (`gpuobs_device_utilization_percent`)만 적용
 - table row 클릭 단위 동적 drill-down: Grafana 12.x의 `panel.links`가 row scope 미지원으로 panel 단위 link만 적용

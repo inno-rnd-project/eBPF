@@ -69,7 +69,7 @@ receivers:
 
 receiver를 추가하는 것만으로는 alert가 전달되지 않는다. route가 그 receiver를 가리켜야 하는데 현재 `spec.route.receiver`는 `rca-summarizer` 하나만 가리킨다. 외부 채널로 보내는 route는 매니페스트에 아직 없으므로 채널을 연결할 때 route 구성을 함께 정한다.
 
-## kube-prometheus-stack Alertmanager 의 픽업 흐름
+## kube-prometheus-stack Alertmanager의 픽업 흐름
 
 kube-prometheus-stack의 Alertmanager CR은 `alertmanagerConfigSelector: {}`라서 본 AlertmanagerConfig를 자동으로 선택하고, operator가 그 내용을 Alertmanager 설정에 병합한다.
 
@@ -92,7 +92,7 @@ route 반영 여부는 외부 채널 없이 다음 3단계로 확인할 수 있�
 kubectl get alertmanagerconfig -n ebpf-project rca-summarizer
 ```
 
-### 2. Alertmanager API 의 configYAML 정합 확인
+### 2. Alertmanager API의 configYAML 정합 확인
 
 ```sh
 ALERTMGR_IP=$(kubectl get svc -n monitoring kube-prometheus-stack-alertmanager -o jsonpath='{.spec.clusterIP}')

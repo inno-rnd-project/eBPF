@@ -46,10 +46,10 @@ pod 간 정상 flow 5-tuple RX/TX 추적(#85)이 dev cluster에서 정상 emit�
 
 ## 실패 시 진단
 
-`[fail] timed out` 으로 떨어지면 다음 순서로 점검한다.
+`[fail] timed out`으로 떨어지면 다음 순서로 점검한다.
 
-- `netobs-agent`의 env에 `NETOBS_FLOW_ALLOW_NAMESPACES=observability-test` 가 포함되어 있는지
+- `netobs-agent`의 env에 `NETOBS_FLOW_ALLOW_NAMESPACES=observability-test`가 포함되어 있는지
 - `observability-test` namespace의 `client` Pod가 `Running` 상태인지
 - `client` → `server` 사이의 TCP 트래픽이 실제로 발생하는지 (kubectl exec로 connection 상태 확인)
-- `netobs_bpf_map_utilization_ratio{map="flow_bytes"}` 가 0보다 큰지 (BPF map에 entry가 누적되는지 확인)
+- `netobs_bpf_map_utilization_ratio{map="flow_bytes"}`가 0보다 큰지 (BPF map에 entry가 누적되는지 확인)
 - `netobs_flow_guard_rejected_total{guard="flow"}`가 증가하는지 (증가하면 emit budget `NETOBS_FLOW_MAX_ACTIVE`를 넘어 일부 flow가 emit되지 않은 것)

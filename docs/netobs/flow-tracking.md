@@ -1,4 +1,4 @@
-# Pod 간 정상 flow 의 5-tuple RX/TX 실시간 추적
+# Pod 간 정상 flow의 5-tuple RX/TX 실시간 추적
 
 ## 배경
 
@@ -53,7 +53,7 @@ netobs_flow_bytes_total{node, src_namespace, src_workload, src_pod, src_pod_uid,
 
 ## src / dst 라벨의 sender convention
 
-본 메트릭의 `src_*` 라벨은 항상 송신측 Pod, `dst_*` 라벨은 항상 수신측 Pod를 가리킨다. BPF가 sk에서 채운 raw 5-tuple은 `src=local` 형태이나 ingress 방향에서는 `src`와 `dst`를 swap해 프로젝트 내 `emit_rcv_event` 의 saddr/daddr swap 패턴 및 `netobs_stage_events_labeled_total` / `netobs_drop_events_flow_total` 의 sender 의미 라벨과 정합을 맞춘다.
+본 메트릭의 `src_*` 라벨은 항상 송신측 Pod, `dst_*` 라벨은 항상 수신측 Pod를 가리킨다. BPF가 sk에서 채운 raw 5-tuple은 `src=local` 형태이나 ingress 방향에서는 `src`와 `dst`를 swap해 프로젝트 내 `emit_rcv_event`의 saddr/daddr swap 패턴 및 `netobs_stage_events_labeled_total` / `netobs_drop_events_flow_total`의 sender 의미 라벨과 정합을 맞춘다.
 
 - egress (BPF cgroup 주인이 sender): `src_*` = local Pod, `dst_*` = remote peer
 - ingress (BPF cgroup 주인이 receiver): swap 적용으로 `src_*` = remote peer (IP resolve), `dst_*` = local Pod
@@ -64,8 +64,8 @@ FlowGuard의 namespace 가드는 swap과 무관하게 본 노드의 local Pod na
 
 동일 connection은 Pod A의 agent와 Pod B의 agent 양쪽에서 각각 관측된다. 한 connection에 대해 BPF flow_bytes map에는 다음 4 entry가 분산 누적된다.
 
-- Pod A의 agent: `(cgroup_A, egress)` 와 `(cgroup_A, ingress)` 두 entry
-- Pod B의 agent: `(cgroup_B, egress)` 와 `(cgroup_B, ingress)` 두 entry
+- Pod A의 agent: `(cgroup_A, egress)`와 `(cgroup_A, ingress)` 두 entry
+- Pod B의 agent: `(cgroup_B, egress)`와 `(cgroup_B, ingress)` 두 entry
 
 cgroup_id가 노드별로 다르므로 BPF 측에서는 자동으로 별개 entry로 분리된다. sender convention 덕분에 A의 egress와 B의 ingress는 src와 dst 5-tuple이 같다. 다만 `direction`과 `node` 라벨이 달라 별개 시리즈이므로, cluster 전체를 합산하면 같은 바이트가 두 번 세어진다. 한 방향만 골라 중복을 피한다.
 

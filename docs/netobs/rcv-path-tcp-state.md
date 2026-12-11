@@ -1,6 +1,6 @@
-# receive path latency 와 TCP 상태 운영 가이드
+# receive path latency와 TCP 상태 운영 가이드
 
-`netobs_tcp_state_*` 3 종 gauge 와 `NetObsTcpCongestion` alert 로 수신 Pod 의 TCP 혼잡 신호를 진단하는 운영 워크플로다. 본 도구는 #65 에서 도입되었으며 기존 send path 위주의 stage latency 관측을 보완해 receive path 의 stage 별 도착 시점과 connection 단위 혼잡 상태를 동시에 노출한다.
+`netobs_tcp_state_*` 3종 gauge와 `NetObsTcpCongestion` alert로 수신 Pod의 TCP 혼잡 신호를 진단하는 운영 워크플로다. 본 도구는 #65에서 도입되었으며 기존 send path 위주의 stage latency 관측을 보완해 receive path의 stage별 도착 시점과 connection 단위 혼잡 상태를 동시에 노출한다.
 
 ## 메트릭 카탈로그
 
@@ -19,11 +19,11 @@ TCP 상태 sample은 아래 stage 가운데 `rcv_demux`, `rcv_established`, `rcv
 - `rcv_established` `tcp_rcv_established`. established 소켓 packet 처리
 - `rcv_app` `tcp_recvmsg`. userspace recv syscall 진입 (process context)
 
-`bpf_get_current_cgroup_id` 가 softirq context (rcv_demux / rcv_established) 에서 swapper 의 cgroup 을 반환하는 한계는 `sock->sk_cgrp_data` 기반 helper 로 우회한다.
+`bpf_get_current_cgroup_id`가 softirq context (rcv_demux / rcv_established)에서 swapper의 cgroup을 반환하는 한계는 `sock->sk_cgrp_data` 기반 helper로 우회한다.
 
 ## NetObsTcpCongestion alert
 
-수신 Pod 의 RTT 와 cwnd 가 동시에 악화될 때만 발화하는 합성 alert 다.
+수신 Pod의 RTT와 cwnd가 동시에 악화될 때만 발화하는 합성 alert다.
 
 ```promql
 (netobs_tcp_state_max_srtt_seconds > 0.2)
@@ -42,14 +42,14 @@ and
 ```
 
 - 200 ms 초과 srtt 단독은 cross-region 정상 트래픽 일 수 있어 cwnd backoff 와의 AND 로만 발화
-- baseline 은 직전 5 분 윈도우 (offset 5m) 의 5 분 평균 으로 burst 직후 baseline 이 오염되지 않도록 산출
+- baseline은 직전 5분 윈도우 (offset 5m)의 5분 평균으로 burst 직후 baseline이 오염되지 않도록 산출
 - baseline이 없는 시리즈(갓 뜬 pod, 5분 미만 flow)에는 `min_cwnd <= 4`를 대신 적용한다(#371). baseline이 생기면 `unless`가 이 분기를 빼고 상대 비교만 남긴다
-- `for: 2m` 으로 transient noise 차단
+- `for: 2m`으로 transient noise 차단
 
 ## 진단 워크플로
 
-1. alert payload 의 `namespace` / `pod` / `node` 로 수신 Pod 식별
-2. raw gauge 3 종 동시 조회
+1. alert payload의 `namespace` / `pod` / `node`로 수신 Pod 식별
+2. raw gauge 3종 동시 조회
 
    ```sh
    PROM_POD=$(kubectl get pod -n monitoring -l app.kubernetes.io/name=prometheus -o jsonpath='{.items[0].metadata.name}')
@@ -60,9 +60,9 @@ and
    done
    ```
 
-3. 동일 Pod 의 send path 지표 (`netobs_pod_stage_latency_labeled_seconds_bucket` p99 stage=sendmsg_ret) 와 비교해 RTT 악화가 peer 측인지 본 Pod 측인지 분류
-4. `netobs_retrans_events_labeled_total` rate 로 동일 Pod 의 재전송 발생 여부 확인
-5. peer pod 에 대한 hint 가 필요하면 `netobs_drop_events_flow_total` (allow-list 등록 시) 의 src/dst 5-tuple 로 peer 식별
+3. 동일 Pod의 send path 지표 (`netobs_pod_stage_latency_labeled_seconds_bucket` p99 stage=sendmsg_ret)와 비교해 RTT 악화가 peer 측인지 본 Pod 측인지 분류
+4. `netobs_retrans_events_labeled_total` rate로 동일 Pod의 재전송 발생 여부 확인
+5. peer pod에 대한 hint가 필요하면 `netobs_drop_events_flow_total` (allow-list 등록 시)의 src/dst 5-tuple로 peer 식별
 
 ## 검증
 
@@ -79,16 +79,16 @@ kubectl exec -n correlation-stress iperf-client -- sh -c '
 '
 ```
 
-`netobs_tcp_state_max_srtt_seconds` 가 0.2 초과로 상승하고 동일 시간대 `netobs_tcp_state_min_cwnd` 가 baseline 의 50 % 미만으로 떨어지면 2 분 후 alert 발화가 기대 동작이다.
+`netobs_tcp_state_max_srtt_seconds`가 0.2 초과로 상승하고 동일 시간대 `netobs_tcp_state_min_cwnd`가 baseline의 50 % 미만으로 떨어지면 2분 후 alert 발화가 기대 동작이다.
 
 ## 카디널리티 분석
 
 scrape 시점 시리즈 수 상한 산정.
 
-- per gauge: `active receiving Pods` x `node` 의 곱. 단일 cluster 에서 active receiving Pods 가 50 이고 worker 3 노드면 50 x 3 = 150 시리즈
-- 3 gauge x 150 = 450 시리즈 / scrape 가 worst case
+- per gauge: `active receiving Pods` x `node`의 곱. 단일 cluster에서 active receiving Pods가 50이고 worker 3 노드면 50 x 3 = 150 시리즈
+- 3 gauge x 150 = 450 시리즈 / scrape가 worst case
 
-receive path event 가 발생하지 않은 Pod 는 시리즈가 emit 되지 않아 실 운영에서는 더 적다. 추가 cardinality 가드는 두지 않으며, 위험 신호 (Pod 수 폭증) 가 보이면 Prometheus `count(netobs_tcp_state_min_cwnd) by (node)` 로 시리즈 수를 즉시 가시화한다.
+receive path event가 발생하지 않은 Pod는 시리즈가 emit 되지 않아 실 운영에서는 더 적다. 추가 cardinality 가드는 두지 않으며, 위험 신호 (Pod 수 폭증)가 보이면 Prometheus `count(netobs_tcp_state_min_cwnd) by (node)`로 시리즈 수를 즉시 가시화한다.
 
 ## 한계
 

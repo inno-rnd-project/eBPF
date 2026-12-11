@@ -35,9 +35,9 @@ audit 대상인 BPF map 7종과 userspace 핸들 패턴 4종은 모두 race-free
 
 `target_daddr`는 ARRAY map이다. userspace가 startup 시점에 한 번 write하고, `tcp_sendmsg`, `tcp_retransmit_skb`, `kfree_skb_reason` kprobe가 호출될 때마다 read한다. write와 read 사이의 timing 보장이 없어 transient race 가능성이 이론적으로 존재하지만 다음 3가지 사실로 운영 영향은 없다.
 
-- `match_target` 의 분기 가 `target == 0` 또는 `target == NULL` 면 1 (= 모두 통과) 을 반환 하는 fallback-allow 패턴 이라 race 가 발생 해도 false positive (의도치 않은 통과) 만 발생 하며 false negative (정상 트래픽 차단) 는 불가
-- userspace write 는 agent startup 시점 1회 만 발생 하고 runtime 변경 경로가 없어 race window 가 단일 부팅 사이클 의 sub-second 범위에 한정
-- IPv6 path (`tcp_v6_rcv` / `tcp_v6_do_rcv` / `udpv6_*`) 는 본 필터 미적용으로 항상 통과 (IPv4 only filter) 이며 본 race 와 무관
+- `match_target`의 분기가 `target == 0` 또는 `target == NULL`면 1 (= 모두 통과)을 반환하는 fallback-allow 패턴 이라 race가 발생해도 false positive (의도치 않은 통과)만 발생하며 false negative (정상 트래픽 차단)는 불가
+- userspace write는 agent startup 시점 1회 만 발생하고 runtime 변경 경로가 없어 race window가 단일 부팅 사이클의 sub-second 범위에 한정
+- IPv6 path (`tcp_v6_rcv` / `tcp_v6_do_rcv` / `udpv6_*`)는 본 필터 미적용으로 항상 통과 (IPv4 only filter)이며 본 race와 무관
 
 따라서 정정하지 않는다. 이 필터를 IPv6에도 적용하게 되면 `bpf_atomic_xchg` 도입을 다시 검토한다.
 
@@ -62,16 +62,16 @@ audit 대상인 BPF map 7종과 userspace 핸들 패턴 4종은 모두 race-free
 
 단위 테스트 `TestEnricher_RWMutexPromoteIdempotent`(`metadata/enricher_race_test.go`)가 여러 goroutine이 같은 cookie로 `lookupFlow`를 동시에 호출해도 이 invariant가 유지되는지 검증한다.
 
-## PR 별 race 정정 히스토리
+## PR별 race 정정 히스토리
 
-본 audit 이전에 race-prone 패턴이 PR 4건 으로 정정된 흔적을 git log 로 확인했다. 본 audit 은 본 정정들의 현재 정합성을 재검증한 결과이며 모든 정정이 유지되고 있다.
+본 audit 이전에 race-prone 패턴이 PR 4건 으로 정정된 흔적을 git log로 확인했다. 본 audit은 본 정정들의 현재 정합성을 재검증한 결과이며 모든 정정이 유지되고 있다.
 
 - PR #82 `21ec1e9` send path: socket_cookie 가드를 도입해 `tcp_write_xmit`와 `tcp_transmit_skb` 사이의 cross-socket race를 차단한다. `starts` map의 key는 tid 그대로이고, entry에 저장한 socket_cookie가 현재 소켓의 cookie와 같을 때만 entry를 갱신한다
-- PR #85 `2bb0dd5` flow 추적: `inc_flow_bytes` 의 lookup-miss-update race 를 `BPF_NOEXIST` zero init + 재-lookup + `__sync_fetch_and_add` 의 3 단계 패턴 으로 정정. `BPF_ANY` 단발 update 시 동시 lookup miss 한 두 CPU 의 init 가 서로 덮어 써 delta 가 유실 되던 결함 해소
-- PR #83 `9b59fcd` drop stack: drop stack resolver 핸들 을 `atomic.Value` 로 전환 해 onReady 1회 Store + emit 다회 Load 흐름 의 zero value safe 보장
-- PR #87 `3fe71d0` Pod 메트릭 토글: `podMetricsEnabled` 와 `dstClassifier` 를 `atomic.Bool` / `atomic.Pointer` 로 전환 해 init race-free
+- PR #85 `2bb0dd5` flow 추적: `inc_flow_bytes`의 lookup-miss-update race를 `BPF_NOEXIST` zero init + 재-lookup + `__sync_fetch_and_add`의 3 단계 패턴으로 정정. `BPF_ANY` 단발 update 시 동시 lookup miss 한 두 CPU의 init가 서로 덮어 써 delta가 유실 되던 결함 해소
+- PR #83 `9b59fcd` drop stack: drop stack resolver 핸들을 `atomic.Value`로 전환 해 onReady 1회 Store + emit 다회 Load 흐름의 zero value safe 보장
+- PR #87 `3fe71d0` Pod 메트릭 토글: `podMetricsEnabled`와 `dstClassifier`를 `atomic.Bool` / `atomic.Pointer`로 전환 해 init race-free
 
-## race detector 가 잡지 못하는 영역의 운영적 식별 절차
+## race detector가 잡지 못하는 영역의 운영적 식별 절차
 
 Go race detector(`-race`)는 userspace goroutine 사이의 race만 잡고 BPF와 userspace 경계의 race는 감지하지 못한다. e2e 가드 `test/perf/bpf-map-race/verify.sh`는 cross-node iperf3 `-P 16` 트래픽을 흘리면서 다음 세 가지를 확인한다.
 
@@ -90,7 +90,7 @@ Go race detector(`-race`)는 userspace goroutine 사이의 race만 잡고 BPF와
 
 ## 비목표
 
-- `internal/gpuobs/cuda/` 의 BPF map race (`cuda_tid_device` / `cuctx_to_device` / `cuctx_create_args` / `sync_starts` 와 userspace `podMap` / `visDev` 의 stale read 가능성) 는 본 audit 비목표. gpuobs / cuda 도메인 분리 정책 유지
-- gpuobs-agent 의 NVML 호출 race 는 이슈 #107 본문 비목표 그대로 별도 이슈 위임
-- BPF map 의 sizing / LRU eviction 정확성 audit 은 본 이슈 외 (별도 sizing 검증 이슈)
-- BPF program 자체의 runtime crash 추적은 본 audit 외 (#105 의 attach self-health 와 별개 도메인)
+- `internal/gpuobs/cuda/`의 BPF map race (`cuda_tid_device` / `cuctx_to_device` / `cuctx_create_args` / `sync_starts`와 userspace `podMap` / `visDev`의 stale read 가능성)는 본 audit 비목표. gpuobs / cuda 도메인 분리 정책 유지
+- gpuobs-agent의 NVML 호출 race는 이슈 #107 본문 비목표 그대로 별도 이슈 위임
+- BPF map의 sizing / LRU eviction 정확성 audit은 본 이슈 외 (별도 sizing 검증 이슈)
+- BPF program 자체의 runtime crash 추적은 본 audit 외 (#105의 attach self-health와 별개 도메인)

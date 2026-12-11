@@ -384,7 +384,7 @@ Device-level gauges are sampled from NVML every `GPU_POLL_INTERVAL` (default 5s)
 | `gpuobs_device_power_limit_watts` | Gauge | `node`, `gpu_uuid`, `gpu_index`, `gpu_model` | Currently configured power management limit (watts) — compare against `gpuobs_device_power_usage_watts` for headroom |
 | `gpuobs_device_throttle_violation_seconds_total` | Counter | `node`, `gpu_uuid`, `gpu_index`, `gpu_model`, `reason` | Cumulative throttle violation time (seconds) since the agent started, sourced from NVML `GetViolationStatus` per `PerfPolicyType` with delta tracking and nanosecond-to-second conversion. `reason` ∈ {`power`, `thermal`, `sync_boost`, `board_limit`, `low_utilization`, `reliability`, `total_app_clocks`, `total_base_clocks`}. Complements `gpuobs_device_throttle_active` (instantaneous) with cumulative duration |
 | `gpuobs_device_gpm_utilization_percent` | Gauge | `node`, `gpu_uuid`, `gpu_index`, `gpu_model`, `gpm_metric` | Datacenter-GPU GPM (GPU Performance Monitoring) sampler output (0-100). `gpm_metric` ∈ {`graphics_util`, `sm_occupancy`, `tensor_active`, `dram_bandwidth`}. **Datacenter GPU only** (H100/A100 등); consumer cards (RTX 3090/4090 등) report unsupported and emit no series |
-| `gpuobs_device_energy_consumption_joules_total` | Counter | `node`, `gpu_uuid`, `gpu_index`, `gpu_model` | Cumulative GPU energy consumption (joules) since the agent started, sourced from NVML `GetTotalEnergyConsumption` with baseline-then-delta tracking and millijoule-to-joule conversion. `rate(...)` 가 곧 J/sec = Watts 평균 |
+| `gpuobs_device_energy_consumption_joules_total` | Counter | `node`, `gpu_uuid`, `gpu_index`, `gpu_model` | Cumulative GPU energy consumption (joules) since the agent started, sourced from NVML `GetTotalEnergyConsumption` with baseline-then-delta tracking and millijoule-to-joule conversion. `rate(...)`가 곧 J/sec = Watts 평균 |
 | `gpuobs_device_pcie_link_generation_current` | Gauge | `node`, `gpu_uuid`, `gpu_index`, `gpu_model` | Current PCIe link generation negotiated by the GPU (1-5); idle GPUs may downgrade and recover under load |
 | `gpuobs_device_pcie_link_width_current` | Gauge | `node`, `gpu_uuid`, `gpu_index`, `gpu_model` | Current PCIe link width negotiated by the GPU (lanes 1-16) |
 | `gpuobs_device_pcie_replay_errors_total` | Counter | `node`, `gpu_uuid`, `gpu_index`, `gpu_model` | Cumulative PCIe link replay errors with baseline-then-delta tracking. Sustained increase signals riser/cable/slot issues |
@@ -432,7 +432,7 @@ On NVML initialization failure (non-GPU node, driver missing) or when `GPU_METRI
 
 ### correlation-exporter
 
-correlation-exporter는 두 agent의 cause score recording rule과 latency 메트릭을 입력으로 받아 Pearson 상관계수를 산출한 후 Top-N noisy neighbor 페어를 emit한다. 산출 알고리즘 6단계, lag 의미, dimension 분류 우선순위, 가드 / fallback 5종은 [`internal/correlation/README.md`](internal/correlation/README.md) 의 산출 알고리즘 절에 정리되어 있다.
+correlation-exporter는 두 agent의 cause score recording rule과 latency 메트릭을 입력으로 받아 Pearson 상관계수를 산출한 후 Top-N noisy neighbor 페어를 emit한다. 산출 알고리즘 6단계, lag 의미, dimension 분류 우선순위, 가드 / fallback 5종은 [`internal/correlation/README.md`](internal/correlation/README.md)의 산출 알고리즘 절에 정리되어 있다.
 
 | Metric | Type | Labels | Description |
 |---|---|---|---|
@@ -465,11 +465,11 @@ The CUDA uprobe dispatch hot path includes a PID-to-PodIdentity cache (introduce
 
 | Dashboard | uid | 역할 |
 |---|---|---|
-| observability overview | `observability-overview` | cluster → node → pod drill-down 의 entry point. 4 카테고리 health single-stat, alert annotation, noisy neighbor Top-N 통합 |
+| observability overview | `observability-overview` | cluster → node → pod drill-down의 entry point. 4 카테고리 health single-stat, alert annotation, noisy neighbor Top-N 통합 |
 | netobs | `netobs-overview` | 네트워크 상세 (drop reason, retrans, stage latency, dst classifier) |
 | gpuobs | `gpuobs-overview` | GPU 상세 (device utilization, throttle reason, GPM, NVML 메트릭 카탈로그) |
 | correlation noisy neighbor | `correlation-overview` | `correlation-exporter` (#51) 산출의 Top-N noisy neighbor 분석 |
-| workload injector | `workload-injector` | `workload-injector` (#52) 합성 부하 timeline 과 blast radius heatmap |
+| workload injector | `workload-injector` | `workload-injector` (#52) 합성 부하 timeline과 blast radius heatmap |
 | GPU x network cross-correlation | `gpu-network-correlation` | GPU와 network 신호의 cross-correlation 통합 패널. 상세는 [docs/observability/gpu-network-correlation.md](docs/observability/gpu-network-correlation.md) |
 | pod drill-down | `pod-drilldown` | 단일 pod의 상세 view |
 | rca-summarizer | `rca-summarizer` | `rca-summarizer`의 RCA 산출 현황 |
@@ -478,7 +478,7 @@ The CUDA uprobe dispatch hot path includes a PID-to-PodIdentity cache (introduce
 
 ## Observability — netobs/gpuobs Correlation
 
-netobs와 gpuobs는 동일한 4개 라벨 키 (`node`, `src_namespace`, `src_pod`, `src_pod_uid`) 를 노출해 PromQL `* on(node, src_namespace, src_pod, src_pod_uid) group_left(...)` 패턴으로 join 가능하다. 이 절은 양쪽 메트릭 라벨 일치성 표, recording rule 카탈로그, dashboard 작성 시 즉시 활용 가능한 PromQL 예제 9종을 정의한다. 본 절의 recording rule들은 동시에 correlation-exporter의 `DefaultMetrics` 입력으로 reuse된다.
+netobs와 gpuobs는 동일한 4개 라벨 키 (`node`, `src_namespace`, `src_pod`, `src_pod_uid`)를 노출해 PromQL `* on(node, src_namespace, src_pod, src_pod_uid) group_left(...)` 패턴으로 join 가능하다. 이 절은 양쪽 메트릭 라벨 일치성 표, recording rule 카탈로그, dashboard 작성 시 즉시 활용 가능한 PromQL 예제 9종을 정의한다. 본 절의 recording rule들은 동시에 correlation-exporter의 `DefaultMetrics` 입력으로 reuse된다.
 
 ### Pod-level 라벨 일치성 (4-key join)
 
@@ -508,7 +508,7 @@ gpuobs base는 PrometheusRule CR 5개(`netobs-gpuobs-network`, `netobs-gpuobs-id
 | `node:gpu_pcie_replay:rate5m` | errors/sec | `sum by(node) (rate(gpuobs_device_pcie_replay_errors_total[5m]))` — PCIe 헬스 |
 | `node:gpu_temperature_headroom_celsius` | celsius | `min by(node, threshold) (gpuobs_device_temperature_threshold_celsius - ignoring(threshold) group_left() gpuobs_device_temperature_celsius)` — threshold별 thermal 안전 마진. 노드 내 가장 위험한 GPU 기준으로 (node, threshold) 당 1 시리즈 |
 
-> **빈 시리즈 정상 케이스**: `pod:gpu_memory_used_avg:5m` / `pod:gpu_memory_utilization_ratio:5m` 는 GPU를 사용하는 Pod이 없으면 base 시리즈가 부재해 빈 결과를 산출한다. `node:gpu_ecc_errors:rate5m` 은 컨슈머 GPU(RTX 3090 등) 에서 ECC 미지원으로 base 시리즈 자체가 발행되지 않아 빈 결과가 정상 동작이다.
+> **빈 시리즈 정상 케이스**: `pod:gpu_memory_used_avg:5m` / `pod:gpu_memory_utilization_ratio:5m`은 GPU를 사용하는 Pod이 없으면 base 시리즈가 부재해 빈 결과를 산출한다. `node:gpu_ecc_errors:rate5m`은 컨슈머 GPU(RTX 3090 등)에서 ECC 미지원으로 base 시리즈 자체가 발행되지 않아 빈 결과가 정상 동작이다.
 
 > **`pod:network_egress_rate:5m` 단위**: 본 record는 `netobs_pod_bytes_total{direction="egress",layer="nic"}`에서 산출하며 단위는 bytes/sec다. UDP는 NIC 단계에서 계상하지 않으므로 이 시리즈에서 빠지고, UDP를 포함한 syscall 관점의 egress는 `layer="l4"` 원시 시리즈로 조회한다. Mbps 단위와 방향별 값은 같은 카운터에서 산출하는 `pod:network_mbps:5m`을 쓴다.
 

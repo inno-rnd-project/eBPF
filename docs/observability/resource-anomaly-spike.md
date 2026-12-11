@@ -23,7 +23,7 @@
 
 ## z-score 임계의 운영적 의미
 
-z-score는 `(current 5분 평균 - 직전 7일 baseline 평균) / clamp_min(직전 7일 baseline stddev, floor)`로 산출되며 baseline 대비 현재 값의 표준편차 거리를 의미한다. 평탄한 baseline 케이스(stddev=0) 의 spike 감지 불가 risk 차단 위해 도메인별 floor(GPU util=1, network drop=0.1, CPU throttle=0.01, memory pressure=0.01) 로 stddev 최소값을 보장한다.
+z-score는 `(current 5분 평균 - 직전 7일 baseline 평균) / clamp_min(직전 7일 baseline stddev, floor)`로 산출되며 baseline 대비 현재 값의 표준편차 거리를 의미한다. 평탄한 baseline 케이스(stddev=0)의 spike 감지 불가 risk 차단 위해 도메인별 floor(GPU util=1, network drop=0.1, CPU throttle=0.01, memory pressure=0.01)로 stddev 최소값을 보장한다.
 
 - `|z| <= 1`: 정상 범위(68% 신뢰구간 inside)
 - `1 < |z| <= 2`: 약한 변동(green 표시 유지)
@@ -49,7 +49,7 @@ z-score는 `clamp(-5, 5)`로 시각화 안정성을 위해 산출 범위가 제�
 
 두 row가 같은 dashboard에 공존하지만 시간 척도와 component 라벨로 명확 분리되어 운영자 혼선이 차단된다.
 
-## component 라벨 `*-anomaly` 의 의미
+## component 라벨 `*-anomaly`의 의미
 
 | component | 도메인 | dashboard annotation 노출 |
 |---|---|---|
@@ -65,7 +65,7 @@ z-score는 `clamp(-5, 5)`로 시각화 안정성을 위해 산출 범위가 제�
 | alert | 조건 | action |
 |---|---|---|
 | `GPUUtilSpikeDetected` | `cluster:gpu_util_zscore:5m < -3` for 5m | 잘 돌던 GPU 워크로드의 스톨 또는 중단 원인 추적 |
-| `NetworkDropSpikeDetected` | `cluster:network_drop_zscore:5m > 3` for 5m | netobs-overview의 drop_category 별 분포 확인 후 link quality 또는 NIC saturation 추적 |
+| `NetworkDropSpikeDetected` | `cluster:network_drop_zscore:5m > 3` for 5m | netobs-overview의 drop_category별 분포 확인 후 link quality 또는 NIC saturation 추적 |
 | `CPUThrottleSpikeDetected` | `cluster:cpu_throttle_zscore:5m > 3` for 5m | CPU limit 상향 또는 워크로드 재배치 검토 |
 | `MemoryPressureSpikeDetected` | `cluster:memory_pressure_zscore:5m > 3` for 5m | memory limit 상향 또는 워크로드 재배치 검토(OOM 임박 위험) |
 
@@ -76,16 +76,16 @@ dev cluster에서는 `loadscenarios.injector.netobs.io` CRD(kind `LoadScenario`)
 - `KindCPU` 워크로드 적용 시 `CPUThrottleSpikeDetected` 발화 확인
 - `KindNetwork` 워크로드 적용 시 `NetworkDropSpikeDetected` 발화 확인(드롭 패턴이 명확한 케이스 한정)
 - `KindGPU` 워크로드는 GPU 사용률을 올리는 부하라 `GPUUtilSpikeDetected`를 발화시키지 않는다. 이 alert는 사용률 급락(`z < -3`)에서만 발화한다
-- `KindMemory` 는 OOM 위험이 있어 자동 verify.sh 대신 manual 검증으로 분리. 합성 부하 시 `MemoryPressureSpikeDetected` 발화 가능
+- `KindMemory`는 OOM 위험이 있어 자동 verify.sh 대신 manual 검증으로 분리. 합성 부하 시 `MemoryPressureSpikeDetected` 발화 가능
 
-본 검증은 직전 7일 baseline 누적 이후에 가장 안정적이다. baseline 데이터가 일부만 누적된 케이스 에서도 clamp_min floor 적용으로 z-score 산정 자체는 가능하지만 baseline의 신뢰도가 낮아 false positive 위험이 있다.
+본 검증은 직전 7일 baseline 누적 이후에 가장 안정적이다. baseline 데이터가 일부만 누적된 케이스에서도 clamp_min floor 적용으로 z-score 산정 자체는 가능하지만 baseline의 신뢰도가 낮아 false positive 위험이 있다.
 
 ## 4주 미만 운영 cluster의 graceful degradation
 
 신규 구축 직후처럼 보존 이력이 7일에 못 미치는 동안에는 직전 7일 baseline 산정에 필요한 데이터가 부족해 z-score 결과의 신뢰도가 낮다. Prometheus retention은 40일이라(`deploy/monitoring/prometheus-retention-patch.yaml`) 이력이 쌓인 뒤에는 7일 baseline이 항상 채워진다.
 
-- baseline 데이터가 전혀 없는 신규 배포 직후 케이스: `avg_over_time` 자체가 vector 미 emit 이라 z-score 도 자연 미 emit
-- baseline 일부 누적 (1일치 등) 케이스: clamp_min floor 가 stddev 평탄 risk 차단 으로 z-score 산정 가능. 단 baseline 표준 분포 가 충분히 형성 되지 않아 false positive 위험 있음
+- baseline 데이터가 전혀 없는 신규 배포 직후 케이스: `avg_over_time` 자체가 vector 미 emit이라 z-score도 자연 미 emit
+- baseline 일부 누적 (1일치 등) 케이스: clamp_min floor가 stddev 평탄 risk 차단으로 z-score 산정 가능. 단 baseline 표준 분포가 충분히 형성되지 않아 false positive 위험 있음
 - 이력이 7일 쌓인 뒤부터 z-score 신뢰도가 안정된다. 그 전까지 dashboard의 alert annotation 결과는 참고용이다
 
 ## 후속 도메인 추가 시 체크리스트
@@ -103,6 +103,6 @@ dev cluster에서는 `loadscenarios.injector.netobs.io` CRD(kind `LoadScenario`)
 
 - 머신러닝 기반 anomaly detection은 본 이슈 범위 밖(이슈 원안 명시). z-score statistical baseline 한정
 - 다중 변수 anomaly correlation은 #84의 cross-node interference 확장으로 별도 follow-up 이슈로 위임
-- self-health 메트릭(BPF map utilization과 ringbuf drops) 의 5분 z-score는 본 row의 4 도메인과 신호 도메인이 다르므로 별도 follow-up
+- self-health 메트릭(BPF map utilization과 ringbuf drops)의 5분 z-score는 본 row의 4 도메인과 신호 도메인이 다르므로 별도 follow-up
 - 1시간 z-score(#88)와 5분 z-score(본 이슈)의 record 통합은 시간 척도 분리 의도와 충돌해 본 이슈 변경 사항 없음
 - `*-capacity`와 `*-anomaly` component 라벨의 통합은 #88과 #90의 기존 매핑 표와 충돌해 분리 유지

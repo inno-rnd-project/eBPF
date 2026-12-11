@@ -2,7 +2,7 @@
 
 ## 배경
 
-#44 에서 `netobs_drop_events_labeled_total{drop_reason, drop_category}` 로 drop reason 과 카테고리가 노출되고 #64 에서 5-tuple flow context 가 추가되었지만 "원인이 발생한 지점" 의 진정한 식별은 kernel stack trace 까지 capture 해야 가능하다. 같은 reason 코드라도 호출 경로가 다르면 원인이 다르다 (예: `tcp_v4_do_rcv` → `tcp_filter` → drop vs `tcp_v4_rcv` → `__inet_lookup_skb` → drop).
+#44에서 `netobs_drop_events_labeled_total{drop_reason, drop_category}`로 drop reason과 카테고리가 노출되고 #64에서 5-tuple flow context가 추가되었지만 "원인이 발생한 지점" 의 진정한 식별은 kernel stack trace까지 capture 해야 가능하다. 같은 reason 코드라도 호출 경로가 다르면 원인이 다르다 (예: `tcp_v4_do_rcv` → `tcp_filter` → drop vs `tcp_v4_rcv` → `__inet_lookup_skb` → drop).
 
 drop stack capture(#83)는 BPF stack id 수집, userspace symbol resolver, cardinality 가드, self-health 연계의 4 stage로 구성된다.
 
@@ -10,9 +10,9 @@ drop stack capture(#83)는 BPF stack id 수집, userspace symbol resolver, cardi
 
 | stage | 위치 | 책임 |
 |---|---|---|
-| BPF stack id 수집 | `bpf/netlat.bpf.c` 의 `handle_kfree_skb_reason` | `bpf_get_stackid` 로 `BPF_MAP_TYPE_STACK_TRACE` 에 stack 적재 후 id 만 ringbuf event 에 carry |
+| BPF stack id 수집 | `bpf/netlat.bpf.c`의 `handle_kfree_skb_reason` | `bpf_get_stackid`로 `BPF_MAP_TYPE_STACK_TRACE`에 stack 적재 후 id만 ringbuf event에 carry |
 | userspace symbol resolver | `internal/netobs/symbols/` | `/proc/kallsyms` 파싱 후 stack_id → (top_function, stack_hash) LRU cache |
-| cardinality 가드 | `internal/netobs/metrics/dropstack.go` | namespace allow-list 와 top-N flow LRU 로 stack 메트릭 emit 제한. resolver cache hit/miss counter 정의 |
+| cardinality 가드 | `internal/netobs/metrics/dropstack.go` | namespace allow-list와 top-N flow LRU로 stack 메트릭 emit 제한. resolver cache hit/miss counter 정의 |
 | self-health 연계 | `internal/netobs/selfhealth/refresher.go` | stack trace map utilization 노출 |
 
 ## BPF struct 확장
@@ -31,17 +31,17 @@ drop이 아닌 stage는 모두 `stack_id = -1`로 emit해 drop 외 메트릭 라
 
 resolver의 핫 패스 비용은 `stack_id → (top_function, stack_hash)` LRU cache(cap 1024)로 회피한다. cache miss 시 `BPF_MAP_TYPE_STACK_TRACE`의 `Lookup(stack_id)`로 IP 배열을 얻고 사전 로드된 in-memory sorted symbol map으로 O(log n) 검색해 frame별 함수명을 산정한다. IP는 kallsyms에서 추출된 절대 주소 그대로 비교하며 `_text` base는 `Resolver.Base()`로 진단용으로만 노출하고 주소 정규화에는 쓰지 않는다. BPF program reload 시 stack_id 의미가 reset되므로 `ebpfReady` false 전환 시 resolver cache도 함께 invalidate한다.
 
-resolver 의 startup 이 실패해도 fail-open 정책 으로 stack 메트릭 만 skip 하고 기존 drop 메트릭 (`netobs_drop_events_labeled_total`, `netobs_drop_events_flow_total`) 은 정상 emit 한다.
+resolver의 startup이 실패해도 fail-open 정책으로 stack 메트릭만 skip 하고 기존 drop 메트릭 (`netobs_drop_events_labeled_total`, `netobs_drop_events_flow_total`)은 정상 emit 한다.
 
-### top_function 의 의미
+### top_function의 의미
 
-`bpf_get_stackid` 의 stack 배열 은 stack[0] 이 가장 안쪽 frame 이라 `kfree_skb_reason` 자체가 항상 stack[0] 에 잡힌다. 그대로 노출 하면 모든 drop 이 동일 라벨로 묶여 변별력 이 사라지므로 다음 휴리스틱 으로 첫 caller frame 을 선택한다.
+`bpf_get_stackid`의 stack 배열은 stack[0] 이 가장 안쪽 frame이라 `kfree_skb_reason` 자체가 항상 stack[0] 에 잡힌다. 그대로 노출하면 모든 drop이 동일 라벨로 묶여 변별력 이 사라지므로 다음 휴리스틱으로 첫 caller frame을 선택한다.
 
 - stack[0] 부터 순회
 - 함수명 이 `kfree_skb_reason`, `handle_kfree_skb_reason`, `kfree_skb` 중 하나면 skip
-- 첫 번째 비-skip frame 을 `top_function` 으로 채택
+- 첫 번째 비-skip frame을 `top_function`으로 채택
 
-### stack_hash 의 의미
+### stack_hash의 의미
 
 `bpf_get_stackid`가 반환하는 u32 stack id를 hex 8글자로 표기한다. stack의 의미적 hash가 아니라 단일 BPF program lifetime 안에서만 유의미한 단순 식별자이며, BPF program reload 후에는 같은 stack이라도 다른 hash로 잡힐 수 있다(resolver cache invalidate와 정합). reboot이나 reload를 넘어 같은 stack을 식별하는 기능은 없다.
 
@@ -61,14 +61,14 @@ netobs_drop_stack_total{node, src_namespace, src_workload, drop_reason, drop_cat
 
 self-health refresher는 `netobs_bpf_map_utilization_ratio{map="netobs_drop_stacks"}`로 stack map의 점유율을 노출한다. `BPF_MAP_TYPE_STACK_TRACE`의 entry iterate가 실패하면 refresher는 로그만 남기고 그 주기에는 이 map의 값을 갱신하지 않는다.
 
-resolver 효율 은 두 counter 로 분리 해 노출한다.
+resolver 효율은 두 counter로 분리 해 노출한다.
 
 - `netobs_drop_stack_resolver_cache_hits_total`
 - `netobs_drop_stack_resolver_cache_misses_total`
 
-본 두 counter 의 비율 로 kallsyms 접근 실패 진단 과 cache cap 적정성 판단 이 가능 하다.
+본 두 counter의 비율로 kallsyms 접근 실패 진단과 cache cap 적정성 판단 이 가능 하다.
 
-## capability 와 kernel 요건
+## capability와 kernel 요건
 
 `deploy/netobs/base/daemonset.yaml`은 `privileged: false`에 capability를 모두 drop한 뒤 `BPF`, `PERFMON`, `SYSLOG`, `SYS_ADMIN` 4종만 추가한다(#216). `BPF`는 BPF 프로그램 로드와 map 사용에, `PERFMON`은 kprobe attach에, `SYSLOG`는 `kptr_restrict=1` 상태에서 `/proc/kallsyms`의 실제 주소를 읽는 데 필요하다.
 
