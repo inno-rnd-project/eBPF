@@ -14,10 +14,10 @@ drop event kernel stack trace capture(#83)가 dev cluster에서 정상 emit되�
 
 | 모드 | 메커니즘 | 적용 조건 |
 |---|---|---|
-| `nc-noport` (기본) | 비-listening 포트 로의 TCP 연결 시도 → kernel 이 TCP_CLOSE reason으로 drop | 모든 dev 노드 |
-| `cnp-drop` | cilium CNP의 egress 8888/tcp 차단 + 동일 포트로 nc 시도 | cilium의 datapath drop 이 `kfree_skb_reason`을 호출하는 cilium 버전 |
+| `nc-noport` (기본) | 비-listening 포트로의 TCP 연결 시도 → kernel이 TCP_CLOSE reason으로 drop | 모든 dev 노드 |
+| `cnp-drop` | cilium CNP의 egress 8888/tcp 차단 + 동일 포트로 nc 시도 | cilium의 datapath drop이 `kfree_skb_reason`을 호출하는 cilium 버전 |
 
-`DROP_STACK_TRIGGER_MODE=cnp-drop` env로 override 가능 하다. dev cluster의 자연 drop 6.79/s (`NOT_SPECIFIED`, `QUEUE_PURGE`, `REASON_1`, `TC_EGRESS`, `QDISC_DROP`)가 동시에 측정되므로 두 trigger 중 하나만 동작해도 메트릭 emit이 확인 가능 하다.
+`DROP_STACK_TRIGGER_MODE=cnp-drop` env로 override 가능하다. dev cluster의 자연 drop 6.79/s (`NOT_SPECIFIED`, `QUEUE_PURGE`, `REASON_1`, `TC_EGRESS`, `QDISC_DROP`)가 동시에 측정되므로 두 trigger 중 하나만 동작해도 메트릭 emit이 확인 가능하다.
 
 ## 실행
 
@@ -51,5 +51,5 @@ drop event kernel stack trace capture(#83)가 dev cluster에서 정상 emit되�
 
 - `netobs-agent`의 env에 `NETOBS_DROP_STACK_ALLOW_NAMESPACES=observability-test`가 포함되어 있는지
 - `netobs_drop_stack_resolver_cache_hits_total` 또는 `netobs_drop_stack_resolver_cache_misses_total`이 0보다 큰지 (0이면 resolver init 실패)
-- `netobs-agent`의 stdout에 `drop stack resolver: enabled`가 출력 되었는지 (그렇지 않으면 `/proc/kallsyms` 접근 실패 의심)
-- `netobs_bpf_program_loaded{symbol="kfree_skb_reason"}`가 1 인지 (그렇지 않으면 kprobe attach 실패)
+- `netobs-agent`의 stdout에 `drop stack resolver: enabled`가 출력되었는지 (그렇지 않으면 `/proc/kallsyms` 접근 실패 의심)
+- `netobs_bpf_program_loaded{symbol="kfree_skb_reason"}`가 1인지 (그렇지 않으면 kprobe attach 실패)

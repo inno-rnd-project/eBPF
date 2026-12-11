@@ -20,7 +20,7 @@ IPv6와 UDP용 kprobe는 6종이다(#103). UDP 수신 바이트는 `udp_recvmsg`
 | `udpv6_sendmsg` | IPv6 UDP TX (connected sk peer + unconnected msg_name) | `int(struct sock*, struct msghdr*, size_t)` |
 | `udpv6_recvmsg` | IPv6 UDP RX (connected sk peer, unconnected는 볼륨만) | `int(struct sock*, struct msghdr*, size_t, ...)` |
 
-기존 `tcp_v4_rcv`/`tcp_v4_do_rcv`/`tcp_rcv_established`/`tcp_recvmsg` 4종은 family 무관 단일 함수 (`tcp_rcv_established`와 `tcp_recvmsg`)와 IPv4 전용 함수 (`tcp_v4_rcv`/`tcp_v4_do_rcv`)의 조합으로 동작한다. `emit_rcv_event`가 family 분기 처리 라 IPv4/IPv6 양쪽 event가 동일 hook으로 capture 된다.
+기존 `tcp_v4_rcv`/`tcp_v4_do_rcv`/`tcp_rcv_established`/`tcp_recvmsg` 4종은 family 무관 단일 함수 (`tcp_rcv_established`와 `tcp_recvmsg`)와 IPv4 전용 함수 (`tcp_v4_rcv`/`tcp_v4_do_rcv`)의 조합으로 동작한다. `emit_rcv_event`가 family 분기 처리라 IPv4/IPv6 양쪽 event가 동일 hook으로 capture된다.
 
 ## ip_version 라벨 PromQL join 패턴
 
@@ -48,7 +48,7 @@ sum by (src_namespace, src_pod) (rate(netobs_flow_bytes_total{ip_version="6",pro
 
 ## 비-routable IPv6 자동 필터
 
-`inc_flow_bytes` 진입 시점에 다음 3종 IPv6 prefix가 자동 skip 된다 (BPF 단 zero-cost):
+`inc_flow_bytes` 진입 시점에 다음 3종 IPv6 prefix가 자동 skip된다 (BPF 단 zero-cost):
 
 - link-local `fe80::/10` (`addr[0] == 0xfe && (addr[1] & 0xc0) == 0x80`)
 - multicast `ff00::/8` (`addr[0] == 0xff`)
@@ -63,8 +63,8 @@ UDP 볼륨(`netobs_pod_bytes_total`)은 connected와 unconnected를 가리지 �
 cardinality 추정은 다음과 같다.
 
 - IPv4 TCP 기존 cardinality (활성 5-tuple)의 약 1.5-2 배 증가 예상
-- IPv6 트래픽이 IPv4의 약 0.3 배 (cluster internal의 대다수가 IPv4 라 dev/prod 모두 적용)
-- UDP connected는 보통 DNS resolver socket (한 Pod 당 1-2 개)와 QUIC connection (server 당 수 십 개)라 노드 당 100-300 entries 추가
+- IPv6 트래픽이 IPv4의 약 0.3 배 (cluster internal의 대다수가 IPv4라 dev/prod 모두 적용)
+- UDP connected는 보통 DNS resolver socket (한 Pod당 1-2개)와 QUIC connection (server당 수십 개)라 노드당 100-300 entries 추가
 
 BPF LRU map `flow_bytes`의 `max_entries`는 131072다. emit되는 series 수는 map 크기가 아니라 `FlowGuard`의 scrape당 emit budget(`NETOBS_FLOW_MAX_ACTIVE`, 기본 1024)이 제한한다. `flow_bytes`는 누적 map이라 `netobs_bpf_map_utilization_ratio{map="flow_bytes"}`가 1.0 근처인 것이 정상이며, 활성 flow가 evict되는 실제 피해는 `netobs_flow_counter_resets_total`과 `NetObsFlowCounterResets` alert로 확인한다. 자세한 내용은 [flow 추적 문서](flow-tracking.md)에 있다.
 
@@ -101,7 +101,7 @@ kubectl debug node/<name> --image=alpine:3.18 -ti -- chroot /host \
 1. IPv6 flow를 쌓는 probe가 attach됐는지 확인한다. `netobs_bpf_program_loaded`의 `symbol` 라벨이 TCP 송신 `tcp_sendmsg_ret`, TCP 수신 `tcp_cleanup_rbuf`, UDP 송신 `udpv6_sendmsg`, UDP 수신 `udpv6_recvmsg_ret`인 시리즈 값이 모두 1이어야 한다. `udpv6_recvmsg_ret`은 0으로 미리 등록되지 않아 attach에 실패하면 시리즈 자체가 없다. 값이 0이거나 시리즈가 없으면 kernel에 해당 심볼이 있는지(`grep udpv6_recvmsg /proc/kallsyms`처럼 확인)와 attach 권한을 확인한다
 2. `NETOBS_FLOW_ALLOW_NAMESPACES` 환경 변수에 대상 namespace 설정. 비어 있으면 flow_bytes 자체가 emit 안 됨 (cardinality 보호)
 3. 실제 IPv6 트래픽 활성 여부 확인. `kubectl exec`로 `ss -tn6` 또는 `ip -6 route`로 cluster의 IPv6 connectivity 검증
-4. link-local/multicast/loopback만 발생했는지 확인. 이 3종은 BPF 단 필터로 자동 skip 되어 flow_bytes에 등장하지 않음
+4. link-local/multicast/loopback만 발생했는지 확인. 이 3종은 BPF 단 필터로 자동 skip되어 flow_bytes에 등장하지 않음
 
 ### `udp_sendmsg` attach 후 `protocol="UDP"` 시리즈 부재
 

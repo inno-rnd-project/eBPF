@@ -88,7 +88,7 @@ scrape 시점 시리즈 수 상한 산정.
 - per gauge: `active receiving Pods` x `node`의 곱. 단일 cluster에서 active receiving Pods가 50이고 worker 3 노드면 50 x 3 = 150 시리즈
 - 3 gauge x 150 = 450 시리즈 / scrape가 worst case
 
-receive path event가 발생하지 않은 Pod는 시리즈가 emit 되지 않아 실 운영에서는 더 적다. 추가 cardinality 가드는 두지 않으며, 위험 신호 (Pod 수 폭증)가 보이면 Prometheus `count(netobs_tcp_state_min_cwnd) by (node)`로 시리즈 수를 즉시 가시화한다.
+receive path event가 발생하지 않은 Pod는 시리즈가 emit되지 않아 실 운영에서는 더 적다. 추가 cardinality 가드는 두지 않으며, 위험 신호 (Pod 수 폭증)가 보이면 Prometheus `count(netobs_tcp_state_min_cwnd) by (node)`로 시리즈 수를 즉시 가시화한다.
 
 ## 한계
 

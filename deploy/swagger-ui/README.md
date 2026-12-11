@@ -12,7 +12,7 @@ kubectl apply -k deploy/swagger-ui/
 
 ### 접근 범위
 
-Service `swagger-ui`는 `type: ClusterIP`이고 port는 8080이다. NetworkPolicy는 8080으로 들어오는 접근을 같은 namespace의 pod와 `observability.netobs/api-consumer: "true"` 라벨이 붙은 namespace에만 허용한다. 등록된 spec 주소는 Service 숏네임(`http://correlation-exporter:9830/api/v1/swagger.json`)이므로, UI가 spec을 불러오려면 이 이름을 해석할 수 있어야 한다.
+Service `swagger-ui`는 `type: ClusterIP`이고 port는 8080이다. NetworkPolicy는 8080으로 들어오는 접근을 같은 namespace의 pod와 `observability.netobs/api-consumer: "true"` 라벨이 붙은 namespace에만 허용한다. 등록된 spec 주소는 Service 숏네임(`http://correlation-exporter:9830/api/v1/swagger.json`)이다. swagger-ui는 브라우저에서 spec을 불러오므로 브라우저가 이 이름을 해석할 수 있어야 하고, swagger-ui(8080)와 correlation-exporter(9830)는 출처가 달라 cross-origin 요청이 된다. 그런데 `/api/v1/swagger.json`에는 CORS 헤더가 붙지 않아(`cmd/correlation-exporter/main.go`, `API_CORS_ALLOW_ORIGINS`도 이 경로에는 적용되지 않음) 현재 구성에서는 브라우저가 spec 응답을 막는다. spec은 correlation-exporter 자체 Swagger UI(`/api/v1/swagger/`)로 확인한다.
 
 ### port-forward 접근 (한계 있음)
 
@@ -45,4 +45,4 @@ kubectl port-forward -n ebpf-project svc/correlation-exporter 9830:9830
 ]
 ```
 
-신규 agent의 API 합류 시 본 배열에 1 항목 추가만으로 통합된다. 본 swagger-ui Pod가 ebpf-project 외 다른 namespace로 배포되어도 동일 namespace의 agent Service를 가리키므로 별도 수정 불필요.
+spec을 추가하려면 이 배열에 항목을 더한다. 다만 추가한 spec도 swagger-ui와 출처가 다르면 그 서버가 CORS 헤더를 붙여야 브라우저가 불러올 수 있다. 숏네임은 브라우저가 해석하므로, 브라우저가 correlation-exporter Service에 닿지 않는 위치라면 그 위치에서 닿는 주소로 고쳐야 한다.

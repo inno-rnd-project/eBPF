@@ -206,7 +206,7 @@ dimension 분류는 suspect metric query 문자열의 substring 매칭으로 결
 
 ## correlation-exporter
 
-`cmd/correlation-exporter`는 본 라이브러리를 reuse 하는 long-running Deployment다. `RECONCILE_INTERVAL` cadence로 `Correlate(ctx, time.Now())`를 호출하고 `SelectTopN`으로 Top-N noisy neighbor 페어를 추출해 Prometheus 메트릭과 REST API (`/api/v1/*`)로 노출한다. 전체 환경 변수와 flag, 기본값은 루트 [README.md](../../README.md#correlation-exporter)의 Configuration 표에 있다.
+`cmd/correlation-exporter`는 본 라이브러리를 reuse하는 long-running Deployment다. `RECONCILE_INTERVAL` cadence로 `Correlate(ctx, time.Now())`를 호출하고 `SelectTopN`으로 Top-N noisy neighbor 페어를 추출해 Prometheus 메트릭과 REST API (`/api/v1/*`)로 노출한다. 전체 환경 변수와 flag, 기본값은 루트 [README.md](../../README.md#correlation-exporter)의 Configuration 표에 있다.
 
 ### 설치
 
@@ -225,7 +225,7 @@ make image-push-correlation-exporter
 make deploy-correlation-prod
 ```
 
-배포 직후 `/readyz`는 첫 reconcile이 성공할 때까지 503을 반환한다. 그동안 ServiceMonitor가 endpoint를 not ready로 보고 scrape가 건너뛰어 stale 0 값이 emit 되지 않는다. cluster Prometheus가 정상이면 첫 reconcile은 통상 수 초 내 완료되며 그 후 readyz가 200으로 전환된다. `kubectl logs`의 `reconcile ok: ...` 로그로 진행 상태를 확인 가능하다.
+배포 직후 `/readyz`는 첫 reconcile이 성공할 때까지 503을 반환한다. 그동안 ServiceMonitor가 endpoint를 not ready로 보고 scrape가 건너뛰어 stale 0 값이 emit되지 않는다. cluster Prometheus가 정상이면 첫 reconcile은 통상 수 초 내 완료되며 그 후 readyz가 200으로 전환된다. `kubectl logs`의 `reconcile ok: ...` 로그로 진행 상태를 확인 가능하다.
 
 ### 메트릭 카탈로그
 
@@ -254,8 +254,8 @@ exporter 자신의 self-health 메트릭이다.
 - `correlation_pairs_truncated_total{layer}`: layer별 페어 상한으로 잘려 나간 페어 수의 누적 (#406)
 - `correlation_reconcile_duration_seconds`: 마지막 reconcile cycle의 walltime
 - `correlation_reconcile_pairs_total`: `Correlate` 산출 페어의 누적 합계
-- `correlation_reconcile_neighbors_total`: `SelectTopN` 채택 후 emit 된 noisy neighbor 엔트리의 누적 합계
-- `correlation_reconcile_skipped_total{reason}`: skip 된 페어의 누적 합계. reason은 `low_samples` 또는 `constant`
+- `correlation_reconcile_neighbors_total`: `SelectTopN` 채택 후 emit된 noisy neighbor 엔트리의 누적 합계
+- `correlation_reconcile_skipped_total{reason}`: skip된 페어의 누적 합계. reason은 `low_samples` 또는 `constant`
 - `correlation_reconcile_partial_total`: 일부 query의 fetch가 실패한 cycle의 누적 (#405)
 - `correlation_reconcile_metrics_expected`: 마지막 cycle이 fetch를 시도한 활성 query 수. 활성 layer의 입력을 중복 없이 합친 `PlannedQueries` 기준이다
 - `correlation_reconcile_metrics_observed`: 마지막 cycle에서 fetch에 성공한 query 수. expected와 다르면 그 차이만큼 fetch 실패가 있었던 상태다 (결과가 정상적으로 빈 query는 성공으로 센다)
@@ -270,7 +270,7 @@ noisy_neighbor 계열 gauge는 모두 같은 라벨 셋을 쓴다. gauge 하나�
 
 ### 메트릭 확인 명령
 
-배포 후 메트릭이 정상 emit 되는지를 세 위치에서 확인 가능하다. cluster 외부 접근에 port-forward가 막힌 환경 (예: socat 미설치)에서는 cluster 내부 Pod의 `kubectl exec`로 우회한다.
+배포 후 메트릭이 정상 emit되는지를 세 위치에서 확인 가능하다. cluster 외부 접근에 port-forward가 막힌 환경 (예: socat 미설치)에서는 cluster 내부 Pod의 `kubectl exec`로 우회한다.
 
 #### 1. Prometheus 쿼리 (cluster 내)
 
@@ -302,7 +302,7 @@ kubectl exec -n monitoring $PROM_POD -c prometheus -- \
 
 - `kubectl port-forward -n monitoring svc/kube-prometheus-stack-grafana 3000:80` 후 브라우저에서 `localhost:3000` 접속
 - `correlation noisy neighbor` dashboard 열기
-- variable `Victim namespace`, `Victim pod`, `Dimension`으로 drill down
+- variable `Victim namespace`, `Victim pod`, `Dimension`, `Victim signal`로 drill down
 - 테이블의 `score` 컬럼이 0.85 이상 빨강, 0.7 이상 주황, 0.5 이상 노랑 임계로 표시되어 강한 페어를 한 눈에 식별 가능
 
 #### 3. exporter `/metrics` 직접 호출
@@ -325,7 +325,7 @@ kubectl exec -n monitoring $PROM_POD -c prometheus -- \
 
 #### 결과가 비어 있을 때
 
-`MIN_SAMPLES=60` (step 30s) 가드 때문에 base 설정 (`WINDOW=1h`)과 dev overlay (`WINDOW=30m`) 모두에서 페어가 30분 미만 운영되면 `correlation_reconcile_skipped_total{reason="low_samples"}`로 분류되어 score 메트릭이 emit 되지 않는다. dev 검증에서 빠른 결과 확인이 필요하면 다음과 같이 임시로 `MIN_SAMPLES`를 낮춘다 (검증 후 원복).
+`MIN_SAMPLES=60` (step 30s) 가드 때문에 base 설정 (`WINDOW=1h`)과 dev overlay (`WINDOW=30m`) 모두에서 페어가 30분 미만 운영되면 `correlation_reconcile_skipped_total{reason="low_samples"}`로 분류되어 score 메트릭이 emit되지 않는다. dev 검증에서 빠른 결과 확인이 필요하면 다음과 같이 임시로 `MIN_SAMPLES`를 낮춘다 (검증 후 원복).
 
 ```sh
 kubectl patch configmap -n ebpf-project correlation-exporter \
@@ -337,12 +337,12 @@ kubectl rollout restart deployment -n ebpf-project correlation-exporter
 
 #### CorrelationStrongNoisyNeighbor
 
-특정 victim pod의 victim 신호(latency, throughput, error, gpu 중 하나)가 한 suspect pod의 자원 변동과 max |corr| 0.85 초과로 10분 지속 동조하고, 같은 페어에 인과 증거 (`correlation_noisy_neighbor_causal_strength > 0.6` 또는 `correlation_noisy_neighbor_pvalue < 0.05`)가 있는 상태다 (#366). 다음 순서로 대응한다.
+특정 victim pod의 victim 신호(latency, throughput, error, gpu 중 하나)가 한 suspect pod의 자원 변동과 max |corr| 0.85 초과로 10분 지속 동조하고, 같은 (victim namespace·pod, suspect namespace·pod, resource_dimension) 조합에 인과 증거 (`correlation_noisy_neighbor_causal_strength > 0.6` 또는 `correlation_noisy_neighbor_pvalue < 0.05`)가 있는 상태다 (#366). alert는 `victim_signal`을 집계에서 빼므로 score와 인과 증거가 서로 다른 victim 신호에서 나왔을 수 있다. 다음 순서로 대응한다.
 
 - alert label의 `victim_namespace/victim_pod`와 `suspect_namespace/suspect_pod`, `resource_dimension`을 확인
 - Grafana `correlation-overview` dashboard에서 두 라벨로 drill down 해 lag_seconds 방향 (양수면 suspect가 victim보다 앞섬)을 점검
-- 원본 시계열은 `kubectl port-forward`로 Prometheus에 접근해 `pod:<dimension>_score:5m{src_pod="<suspect>"}`와 victim latency p99를 같은 1시간 윈도우로 비교
-- 본 패키지의 1회성 재현은 `./bin/correlation-debug -window 1h -extra-metric 'pod:<dimension>_score:5m{src_pod="<suspect>"}'` 형태로 수행
+- 원본 시계열은 `kubectl port-forward`로 Prometheus에 접근해 해당 cause score(예: `pod:cpu_throttle_score:5m{src_pod="<suspect>"}`)와, dashboard의 `Victim signal` variable로 score가 높은 victim 신호를 확인한 뒤 그 신호의 query를 같은 1시간 윈도우로 비교
+- 본 패키지의 1회성 재현은 `./bin/correlation-debug -window 1h -extra-metric 'pod:cpu_throttle_score:5m{src_pod="<suspect>"}'` 형태로 수행
 
 사라진 pod가 낀 페어는 이 alert에서 제외된다. 삭제된 pod는 분석 창에 남은 표본으로 30분 안팎 계속 순위에 오르므로, `correlation_noisy_neighbor_gone_pod_last_seen_timestamp_seconds`가 있는 페어는 경보 대상이 아니다. 판정은 `kube_pod_info`의 (namespace, pod)별 마지막 표본이 전체 최신 표본보다 2분 이상 앞서거나 분석 창 안에 아예 없는지로 하므로, kube-state-metrics가 관측 대상 namespace를 모두 수집해야 한다. 같은 판정을 `/api/v1/noisy-neighbor` 항목의 `suspect_gone`과 `victim_gone`으로 확인하고 `exclude_gone=true`로 그런 항목을 뺀 목록을 받는다. kube-state-metrics 조회가 실패하거나 결과가 비거나 2분 넘게 지연되면 판정을 건너뛰어 모든 페어가 경보 대상으로 남는다. 판정은 pod 이름 단위라 같은 이름으로 재생성된 pod(StatefulSet)의 이전 인스턴스는 표시하지 않으며, `/api/v1/gpu-rca`와 `/api/v1/events`는 이 판정을 반영하지 않는다.
 
@@ -354,7 +354,7 @@ kubectl rollout restart deployment -n ebpf-project correlation-exporter
 - `correlation_reconcile_partial_total`이 함께 증가 중이면 부분 실패 경로다. `correlation_fetch_errors_total`의 `query` 라벨로 실패 query를 특정하고 해당 recording rule 가용성 점검
 - 부분 실패 경로에서는 snapshot이 계속 교체되어 API의 `snapshot_stale`이 false로 남는다. 이때 응답이 부분 입력 산출물인지는 `snapshot_partial`로 확인
 - Pod가 정상이고 partial 증가가 없으면 `kubectl logs`로 reconcile error 메시지 확인 (Prometheus 응답 코드, query 문법, timeout)
-- Prometheus 서비스 도달성 확인. ConfigMap의 `PROMETHEUS_URL` 이 cluster 내 도달 가능한 svc를 가리키는지 점검
+- Prometheus 서비스 도달성 확인. ConfigMap의 `PROMETHEUS_URL`이 cluster 내 도달 가능한 svc를 가리키는지 점검
 
 #### CorrelationExporterReconcileErrors
 
@@ -387,7 +387,7 @@ reconcile cycle이 30분 윈도우에서 3회 이상 부분 fetch 실패로 진�
 `correlation_reconcile_last_success_timestamp_seconds` 시리즈가 5분 이상 부재하다 (#405). exporter 미기동, 첫 reconcile 실패로 인한 NotReady (Endpoints 이탈), scrape 설정 문제 중 하나로 self-health 관측 자체가 끊긴 상태다. Stalled 계열은 시리즈가 존재해야 발화하므로 본 alert만이 이 구간을 감지한다.
 
 - `kubectl -n ebpf-project get pods -l app.kubernetes.io/name=correlation-exporter`로 Pod 존재와 상태 확인
-- Pod가 Running 인데 NotReady면 `kubectl logs`로 첫 reconcile 실패 원인 확인 (readyz는 첫 성공 전까지 503)
+- Pod가 Running인데 NotReady면 `kubectl logs`로 첫 reconcile 실패 원인 확인 (readyz는 첫 성공 전까지 503)
 - Pod가 Ready면 ServiceMonitor의 scrape 대상 등록 여부를 Prometheus targets에서 확인
 
 ### 운영자 drill-down 절차

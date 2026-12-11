@@ -20,7 +20,7 @@ retention patch와 storage patch는 같은 Prometheus CR을 대상으로 하므�
 kubectl apply -k deploy/monitoring/
 ```
 
-`kubectl patch`로 retention만 따로 바꾸지 않는다. 값은 `prometheus-retention-patch.yaml`에서 고친 뒤 위 명령으로 적용한다.
+평소 값 변경은 `kubectl patch`로 하지 않고 `prometheus-retention-patch.yaml`을 고친 뒤 위 명령으로 적용한다. 디스크가 급히 찰 때의 임시 축소만 [retention-disk.md](../../docs/monitoring/retention-disk.md)의 "retention 축소 fallback 절차"를 따르고, 회복한 뒤에는 그 절차의 마지막 단계대로 이 파일의 값을 고쳐 다시 적용한다.
 
 ## 사전 점검
 

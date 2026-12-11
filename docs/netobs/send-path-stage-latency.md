@@ -2,7 +2,7 @@
 
 ## 배경
 
-#65에서 receive path의 stage별 처리 시간이 `rcv_demux`, `rcv_established`, `rcv_app` 3 stage로 분해되었지만 send path는 `tcp_sendmsg` 단일 stage의 latency만 측정되었다. "단순히 느리다 가 아니라 커널 내부 처리에 NN ms 소요됨" 의 원래 목표를 send path에서도 달성하기 위해 #82에서 4 stage로 분해한다.
+#65에서 receive path의 stage별 처리 시간이 `rcv_demux`, `rcv_established`, `rcv_app` 3 stage로 분해되었지만 send path는 `tcp_sendmsg` 단일 stage의 latency만 측정되었다. "단순히 느리다"가 아니라 "커널 내부 처리에 NN ms가 걸린다"를 보여 주려는 원래 목표를 send path에서도 달성하기 위해 #82에서 4 stage로 분해한다.
 
 ## stage 정의
 
@@ -44,7 +44,7 @@ NIC layer 바이트 누적(`netobs_pod_bytes_total{layer="nic"}`)은 이 제한�
 
 ### BPF 동작
 
-`bpf/netlat.bpf.c`의 `seg_accum` map은 `BPF_MAP_TYPE_LRU_HASH` 타입에 max_entries 8192로 cardinality cap 한다. key는 `socket_cookie` (u64), value는 첫 transmit timestamp와 누적 latency (nanoseconds)와 segment 개수를 보관하는 struct다.
+`bpf/netlat.bpf.c`의 `seg_accum` map은 `BPF_MAP_TYPE_LRU_HASH` 타입에 max_entries 8192로 cardinality cap한다. key는 `socket_cookie` (u64), value는 첫 transmit timestamp와 누적 latency (nanoseconds)와 segment 개수를 보관하는 struct다.
 
 - `handle_tcp_transmit_skb`의 모든 segment entry마다 `ts_segment_entry`를 갱신하고 `seg_accum`의 segment_count를 증가
 - `handle_tcp_transmit_skb_ret`의 모든 segment ret마다 segment 단위 latency (now - ts_segment_entry)를 `seg_accum.cumulative_latency_ns`에 누적

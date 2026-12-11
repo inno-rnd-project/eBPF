@@ -62,7 +62,7 @@ kubectl exec -n monitoring $PROM_POD -c prometheus -- \
   wget -qO- 'http://localhost:9090/api/v1/query?query=gpuobs_thermal_correlation_score:5m' | jq
 ```
 
-throttle이 1로 올라온 시점이 있고 score가 0.5 이상으로 emit 되면 회귀 통과로 본다. 가드 통과 직후 bench Pod를 정리한다.
+throttle이 1로 올라온 시점이 있고 score가 0.5 이상으로 emit되면 회귀 통과로 본다. 가드 통과 직후 bench Pod를 정리한다.
 
 ```sh
 kubectl delete -f test/perf/pytorch-resnet50-bench.yaml
@@ -84,4 +84,4 @@ multi-GPU 노드에서도 GPU 수에 선형 증가하며 cluster 단위 cap에 �
 - multi-GPU 노드의 GPU 간 thermal 영향 (인접 GPU의 가열)은 다루지 않는다. score는 GPU별로 독립 산정한다
 - throttle이 0/1 binary라 Pearson이 엄밀히는 point-biserial correlation이다. abs() 절댓값과 game-only 패턴 (양상관 강도)으로 의미를 좁혔다
 - `gpuobs_clock_drop_score:5m`의 도메인은 graphics 한 가지로 고정되어 있다. sm / mem / video의 thermal 영향은 추적하지 않는다
-- RTX 3090의 hw_thermal_slowdown threshold는 95°C이고 정상 냉각 환경에서 ResNet50 inference 부하만으로는 도달이 어렵다. 검증 시점에 throttle이 변동하지 않으면 stddev=0으로 `thermal_correlation_score:5m`의 분모 가드가 시리즈를 자연 skip 한다. 본 상태는 의도된 동작이며 실제 throttle이 한 번이라도 발생한 시간대만 score가 emit 된다
+- RTX 3090의 hw_thermal_slowdown threshold는 95°C이고 정상 냉각 환경에서 ResNet50 inference 부하만으로는 도달이 어렵다. 검증 시점에 throttle이 변동하지 않으면 stddev=0으로 `thermal_correlation_score:5m`의 분모 가드가 시리즈를 자연 skip한다. 본 상태는 의도된 동작이며 실제 throttle이 한 번이라도 발생한 시간대만 score가 emit된다

@@ -2,7 +2,7 @@
 
 본 디렉터리의 Grafana dashboard 들이 따르는 PromQL 그룹화 표준을 정의한다. DaemonSet agent
 (`netobs-agent`, `gpuobs-agent`)가 재배포될 때마다 ServiceMonitor가 자동 부여하는 `pod`와
-`instance` 라벨이 매 재시작마다 새 값으로 emit 되어 Prometheus가 별개 시리즈로 인식해
+`instance` 라벨이 매 재시작마다 새 값으로 emit되어 Prometheus가 별개 시리즈로 인식해
 누적된다. 본질 라벨 (메트릭이 가리키는 실체를 식별하는 라벨)로 그룹화하면 active 시리즈와
 stale 시리즈가 단일 line으로 통합되어 dashboard에 의도된 1 시리즈만 보인다 (#76).
 

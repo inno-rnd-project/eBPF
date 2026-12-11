@@ -68,7 +68,7 @@ dashboard 사이를 이동하는 모든 drill-down link의 URL은 다음 표준�
 
 ## `hide: 2` 받기 전용 variable 패턴
 
-drill-down으로 URL parameter만 받고 UI selector를 노출하지 않는 케이스가 있다. 본 이슈에서는 `correlation-overview`의 `resource_dimension` variable에 `hide: 2`를 적용했다. 출발지 의 victim_pod 매칭만으로 dimension 자동 채워지므로 별도 UI 노이즈 차단.
+drill-down으로 URL parameter만 받고 UI selector를 노출하지 않는 케이스가 있다. 본 이슈에서는 `correlation-overview`의 `resource_dimension` variable에 `hide: 2`를 적용했다. 출발지의 victim_pod 매칭만으로 dimension이 자동으로 채워지므로 별도 UI 노이즈 차단.
 
 URL로 직접 진입 (link 없이) 하는 케이스에서는 variable의 `includeAll`과 default value로 자동 채워진다.
 

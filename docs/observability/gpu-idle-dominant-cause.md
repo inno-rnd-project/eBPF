@@ -15,7 +15,7 @@ cluster 차원 (#66 도입).
 - `gpu_idle_dominant_cause_indicator:5m{cause}`. cause별 0/1 indicator. `GPUIdleDominantCauseSwitch` alert가 changes() 합산에 사용
 - `gpu_idle_cause_weight_top3:5m{cause}`. cluster 단위 top3 cause 시리즈. secondary와 tertiary cause 비교용 dashboard panel 입력
 - `GPUIdleDominantCauseSwitch` alert. 10분 안에 2회 이상 swap 시 발화 (changes 합산 임계 4)
-- `GPUIdleDominantCauseAmbiguous` alert. top1과 top2 weight 격차 < 0.1 이면서 magnitude (top1) > 0.3 일 때 5분 지속 시 발화
+- `GPUIdleDominantCauseAmbiguous` alert. top1과 top2 weight 격차 < 0.1이면서 magnitude (top1) > 0.3일 때 5분 지속 시 발화
 
 node 차원 (#256 도입). cluster와 pod 사이의 노드 scope 계층으로, 노드 하나의 GPU가 왜 노는지를 원인별로 설명한다. cause 정의와 정규화 규약은 cluster rule과 동일하다.
 
@@ -63,7 +63,7 @@ victim 차원에 device 계열 3종이 없는 이유는 [pod-level-gpu.md](../gp
 | `network` | `network_pressure` | Pod 단위 throughput saturation base (retrans는 OR 보조 신호) |
 | `gpu` | `pcie_saturation`과 `host_compute_stall` | GPU의 device 측 (PCIe link) 압박과 host 측 (CUDA launch / device memory) 압박 양쪽 흡수 |
 
-dimension `gpu` victim 운영 시 weight 가장 큰 두 cause가 보통 `pcie_saturation` 또는 `host_compute_stall`이다. `gpu_idle_cause_weight_top3:5m` 또는 `pod:gpu_idle_cause_weight_top3:5m` 시계열로 secondary cause 와의 격차를 확인 후 어느 device 측 / host 측 압박이 우세한지 식별한다.
+dimension `gpu` victim 운영 시 weight 가장 큰 두 cause가 보통 `pcie_saturation` 또는 `host_compute_stall`이다. `gpu_idle_cause_weight_top3:5m` 또는 `pod:gpu_idle_cause_weight_top3:5m` 시계열로 secondary cause와의 격차를 확인 후 어느 device 측 / host 측 압박이 우세한지 식별한다.
 
 ## 진단 워크플로
 
@@ -78,7 +78,7 @@ dimension `gpu` victim 운영 시 weight 가장 큰 두 cause가 보통 `pcie_sa
      wget -qO- 'http://localhost:9090/api/v1/query?query=gpu_idle_cause_weight:5m' | jq
    ```
 
-3. cause weight의 합이 1.0 인지 확인해 정규화가 정상 동작하는지 점검
+3. cause weight의 합이 1.0인지 확인해 정규화가 정상 동작하는지 점검
 
    ```sh
    kubectl exec -n monitoring $PROM_POD -c prometheus -- \
@@ -97,14 +97,14 @@ dimension `gpu` victim 운영 시 weight 가장 큰 두 cause가 보통 `pcie_sa
    - `nccl_collective_stall`. `node:nccl_collective_stall_score:5m`과 `gpuobs_nccl_collective_duration_seconds` 점검
    - `thermal`. `node:gpu_thermal_score:5m`과 `gpuobs_device_temperature_celsius` 점검
 
-5. `GPUIdleDominantCauseSwitch` 발화 시 cause 식별 자체가 불안정한 워크로드를 의심한다. `gpu_idle_dominant_cause_indicator:5m` 시계열에서 어느 두 cause가 cycling 하는지 확인 후 두 cause의 base score 추세를 비교
+5. `GPUIdleDominantCauseSwitch` 발화 시 cause 식별 자체가 불안정한 워크로드를 의심한다. `gpu_idle_dominant_cause_indicator:5m` 시계열에서 어느 두 cause가 cycling하는지 확인 후 두 cause의 base score 추세를 비교
 
 ## victim 단위 워크플로
 
 cluster 단위 단일 dominant cause가 식별되더라도 multi-tenant 환경에서는 victim Pod별로 dominant cause가 다를 수 있다 (#101). dimension `gpu` victim 발견 시 다음 흐름으로 victim 단위 진단을 수행한다.
 
-1. `correlation_noisy_neighbor_score{resource_dimension="gpu"}`의 victim 라벨 (`victim_namespace`, `victim_pod`)을 확인. 본 victim 이 GPU dimension 압박을 받는 후보다
-2. `gpu-network-correlation` dashboard의 `$src_namespace`와 `$src_pod` variable을 본 victim으로 설정. panel 2 (cause weight stacked)와 panel 3 (dominant cause indicator timeline) 이 victim 단위 cause 분포를 노출
+1. `correlation_noisy_neighbor_score{resource_dimension="gpu"}`의 victim 라벨 (`victim_namespace`, `victim_pod`)을 확인. 본 victim이 GPU dimension 압박을 받는 후보다
+2. `gpu-network-correlation` dashboard의 `$src_namespace`와 `$src_pod` variable을 본 victim으로 설정. panel 2 (cause weight stacked)와 panel 3 (dominant cause indicator timeline)이 victim 단위 cause 분포를 노출
 3. victim 단위 dominant cause 직접 query로 단일 cause string 식별
 
    ```sh
@@ -112,8 +112,8 @@ cluster 단위 단일 dominant cause가 식별되더라도 multi-tenant 환경�
      wget -qO- 'http://localhost:9090/api/v1/query?query=victim:gpu_idle_dominant_cause:5m{victim_namespace="<ns>",victim_pod="<pod>"}' | jq
    ```
 
-4. secondary cause 와의 격차 확인. `pod:gpu_idle_cause_weight_top3:5m{victim_namespace="<ns>",victim_pod="<pod>"}` 3 cause 시리즈 비교. top1과 top2 격차가 작으면 (< 0.1) cause 식별이 동률 ambiguous 상태이므로 manual 진단으로 전환
-5. `VictimGPUIdleDominantCauseAmbiguous` alert 발화 시 victim 단위 cause weight가 동률 ambiguous 임을 의미. 본 alert는 cause 식별 자동 rule의 신뢰도 저하 신호 이며 즉시 대응 의무는 없으나 운영자가 본 alert 발화 victim에 대해서는 dashboard panel의 stacked cause weight를 직접 확인 한 뒤 dominant cause 라벨에 의존하지 말고 운영 판단 필요
+4. secondary cause와의 격차 확인. `pod:gpu_idle_cause_weight_top3:5m{victim_namespace="<ns>",victim_pod="<pod>"}` 3 cause 시리즈 비교. top1과 top2 격차가 작으면 (< 0.1) cause 식별이 동률 ambiguous 상태이므로 manual 진단으로 전환
+5. `VictimGPUIdleDominantCauseAmbiguous` alert 발화 시 victim 단위 cause weight가 동률 ambiguous임을 의미. 본 alert는 cause 식별 자동 rule의 신뢰도 저하 신호이며 즉시 대응 의무는 없으나 운영자가 본 alert 발화 victim에 대해서는 dashboard panel의 stacked cause weight를 직접 확인한 뒤 dominant cause 라벨에 의존하지 말고 운영 판단 필요
 
 ## 검증
 

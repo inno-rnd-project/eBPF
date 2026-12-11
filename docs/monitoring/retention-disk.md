@@ -4,10 +4,10 @@
 
 ## retention 산정 근거와 디스크 사용량 추정
 
-retention은 소비자가 요구하는 최장 참조 구간이 결정한다. 초기 도입(#88)은 z-score baseline 이 `[30d] offset 30d`로 30~60일 전 구간을 참조해 60일이 필요했으나, #370에서 trailing `[30d] offset 1h`로 전환해 그 요구가 소멸했다. 현재 최장 참조는 다음 두 가지다.
+retention은 소비자가 요구하는 최장 참조 구간이 결정한다. 초기 도입(#88)은 z-score baseline이 `[30d] offset 30d`로 30~60일 전 구간을 참조해 60일이 필요했으나, #370에서 trailing `[30d] offset 1h`로 전환해 그 요구가 소멸했다. 현재 최장 참조는 다음 두 가지다.
 
 - capacity-trends 계열 z-score 4종의 `[30d] offset 1h` (30일 1시간)
-- overview 대시보드의 `now-4w` 패널 (28일)
+- overview dashboard의 `now-4w` 패널 (28일)
 
 따라서 최소 요구는 약 31일이고 `retention: 40d`는 약 10일 여유를 남긴다. **31일 미만으로 내리면 capacity 판정이 성립하지 않으므로 축소 시 이 하한을 지켜야 한다.**
 
@@ -23,21 +23,21 @@ retention을 조정할 때는 correlation API의 `at` 파라미터 허용 범위
 
 TSDB는 `deploy/monitoring/prometheus-storage-patch.yaml`이 선언하는 local-path PVC(60Gi)에 있고 gpu 노드에 고정된다.
 
-- **노드 고정 이유**: master와 worker 3대의 루트 디스크가 각 82 GiB라 TSDB를 수용하지 못한다. 전환 전 worker1 이 TSDB 47 GiB 때문에 84% 까지 포화했다. gpu 노드만 495 GiB로 여유가 있다
+- **노드 고정 이유**: master와 worker 3대의 루트 디스크가 각 82 GiB라 TSDB를 수용하지 못한다. 전환 전 worker1이 TSDB 47 GiB 때문에 84%까지 포화했다. gpu 노드만 495 GiB로 여유가 있다
 - **트레이드오프**: gpu 노드는 본 프로젝트의 GPU 부하 테스트 대상이라 관측자가 관측 대상과 같은 노드에 상주한다. 부하 실험이 Prometheus의 디스크와 CPU에 영향을 줄 수 있다
 - **한계**: local-path는 hostPath 기반이라 pod 재시작과 노드 재부팅은 견디지만 노드 자체 소실은 견디지 못한다. `remote_write`와 Thanos가 없어 클러스터 외부 백업이 존재하지 않는다
 - **PV reclaim policy**: `Retain`으로 전환해 PVC가 실수로 삭제돼도 PV와 데이터가 남는다. StorageClass가 volume expansion을 지원하지 않아 용량 확장은 PVC 재생성이 필요하다
-- **Retain 재적용**: 이 전환은 라이브 PV에 대한 `kubectl patch` 였고 선언 어디에도 없다. local-path provisioner가 새로 만드는 PV는 다시 `Delete`라, PVC 재생성 (용량 확장 절차 포함) 뒤에는 반드시 `kubectl patch pv <pv-name> -p '{"spec":{"persistentVolumeReclaimPolicy":"Retain"}}'`를 다시 적용한다
+- **Retain 재적용**: 이 전환은 라이브 PV에 대한 `kubectl patch`였고 선언 어디에도 없다. local-path provisioner가 새로 만드는 PV는 다시 `Delete`라, PVC 재생성 (용량 확장 절차 포함) 뒤에는 반드시 `kubectl patch pv <pv-name> -p '{"spec":{"persistentVolumeReclaimPolicy":"Retain"}}'`를 다시 적용한다
 
 ### emptyDir 구성에서의 이력 전량 소실 사고
 
-전환 배경은 실제 사고다. 종전 스토리지가 chart 기본값인 emptyDir 였고 PVC와 StorageClass가 아예 없었는데, retention 변경을 위한 `kubectl patch`가 operator의 StatefulSet roll을 유발해 최대 60일 이력 47 GiB가 전량 삭제됐다. `remote_write`도 Thanos도 없어 복구가 불가능했다.
+전환 배경은 실제 사고다. 종전 스토리지가 chart 기본값인 emptyDir였고 PVC와 StorageClass가 아예 없었는데, retention 변경을 위한 `kubectl patch`가 operator의 StatefulSet roll을 유발해 최대 60일 이력 47 GiB가 전량 삭제됐다. `remote_write`도 Thanos도 없어 복구가 불가능했다.
 
 교훈은 두 가지다. **Prometheus CR 변경은 항상 pod roll을 부르므로, 스토리지가 영속인지(`kubectl get pod -n monitoring prometheus-kube-prometheus-stack-prometheus-0 -o jsonpath='{.spec.volumes}'`에서 emptyDir 여부) 먼저 확인해야 한다.** 그리고 이력 소실은 조용히 일어나므로 감지 장치가 필요하다. 과거 값 비교로는 원리적으로 감지할 수 없는데, 비교 대상이 되는 과거 값 자체가 소실과 함께 사라지기 때문이다. 그래서 `PrometheusStorageNotPersistent`는 kube-state-metrics의 PVC 존재라는 소실 독립 신호를 쓴다.
 
-또한 이 patch 들은 Helm(kube-prometheus-stack)이 관리하는 CR을 kustomize로 strategic merge 하는 구조다. Helm chart 기본값에는 `storage` 선언이 없으므로 **Helm 측 작업이 kustomize patch를 덮으면 emptyDir로 회귀한다.** `helm upgrade`를 수행할 때는 반드시 `kubectl apply -k deploy/monitoring/`를 다시 적용하고 PVC가 유지되는지 확인해야 한다.
+또한 이 patch들은 Helm(kube-prometheus-stack)이 관리하는 CR을 kustomize로 strategic merge하는 구조다. Helm chart 기본값에는 `storage` 선언이 없으므로 **Helm 측 작업이 kustomize patch를 덮으면 emptyDir로 회귀한다.** `helm upgrade`를 수행할 때는 반드시 `kubectl apply -k deploy/monitoring/`를 다시 적용하고 PVC가 유지되는지 확인해야 한다.
 
-## 6 alert의 운영 의미와 대응 절차
+## alert 6종의 운영 의미와 대응 절차
 
 6종 모두 `component` 라벨이 `prometheus-capacity`(warning 4종) 또는 `prometheus`(critical 2종)다. alert가 어느 receiver로 전달되는지는 AlertmanagerConfig의 route와 matcher가 정하며, 현재 구성은 [alert-routing.md](../observability/alert-routing.md)에 있다. 현재 matcher는 `prometheus`(critical 2종)와만 일치하므로 `prometheus-capacity`인 warning 4종은 receiver로 전달되지 않는다.
 
@@ -75,7 +75,7 @@ TSDB는 `deploy/monitoring/prometheus-storage-patch.yaml`이 선언하는 local-
 - **운영 의미**: 스토리지 선언이 유실되어 TSDB가 ephemeral 상태다. 이 상태에서는 pod 재생성이 곧 전 이력 삭제이며 외부 백업이 없어 복구가 불가능하다. 가장 흔한 회귀 경로는 Helm 작업이 kustomize patch를 덮는 경우다
 - **라벨**: `component=prometheus`
 - **설계 근거**: 이력 소실은 과거 값 비교로 감지할 수 없다. 비교 대상이 되는 과거 값 자체가 소실과 함께 사라지기 때문이다. 따라서 소실과 독립인 구조 신호(PVC 존재)를 쓰며, kube-state-metrics 장애 시의 `absent` 오발화를 막기 위해 `up` 게이트를 AND로 둔다
-- **대응 절차**: `kubectl get pvc -n monitoring`로 확인하고 `kubectl apply -k deploy/monitoring/`로 선언을 재적용한 뒤, pod 볼륨이 PVC 인지 `kubectl get pod -n monitoring prometheus-kube-prometheus-stack-prometheus-0 -o jsonpath='{.spec.volumes}'`로 검증한다
+- **대응 절차**: `kubectl get pvc -n monitoring`로 확인하고 `kubectl apply -k deploy/monitoring/`로 선언을 재적용한 뒤, pod 볼륨이 PVC인지 `kubectl get pod -n monitoring prometheus-kube-prometheus-stack-prometheus-0 -o jsonpath='{.spec.volumes}'`로 검증한다
 
 ### PrometheusHistoryInsufficient
 

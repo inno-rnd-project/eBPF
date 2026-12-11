@@ -2,7 +2,7 @@
 
 ## 배경
 
-#44에서 `netobs_drop_events_labeled_total{drop_reason, drop_category}`로 drop reason과 카테고리가 노출되고 #64에서 5-tuple flow context가 추가되었지만 "원인이 발생한 지점" 의 진정한 식별은 kernel stack trace까지 capture 해야 가능하다. 같은 reason 코드라도 호출 경로가 다르면 원인이 다르다 (예: `tcp_v4_do_rcv` → `tcp_filter` → drop vs `tcp_v4_rcv` → `__inet_lookup_skb` → drop).
+#44에서 `netobs_drop_events_labeled_total{drop_reason, drop_category}`로 drop reason과 카테고리가 노출되고 #64에서 5-tuple flow context가 추가되었지만 "원인이 발생한 지점"의 진정한 식별은 kernel stack trace까지 capture해야 가능하다. 같은 reason 코드라도 호출 경로가 다르면 원인이 다르다 (예: `tcp_v4_do_rcv` → `tcp_filter` → drop vs `tcp_v4_rcv` → `__inet_lookup_skb` → drop).
 
 drop stack capture(#83)는 BPF stack id 수집, userspace symbol resolver, cardinality 가드, self-health 연계의 4 stage로 구성된다.
 
@@ -31,11 +31,11 @@ drop이 아닌 stage는 모두 `stack_id = -1`로 emit해 drop 외 메트릭 라
 
 resolver의 핫 패스 비용은 `stack_id → (top_function, stack_hash)` LRU cache(cap 1024)로 회피한다. cache miss 시 `BPF_MAP_TYPE_STACK_TRACE`의 `Lookup(stack_id)`로 IP 배열을 얻고 사전 로드된 in-memory sorted symbol map으로 O(log n) 검색해 frame별 함수명을 산정한다. IP는 kallsyms에서 추출된 절대 주소 그대로 비교하며 `_text` base는 `Resolver.Base()`로 진단용으로만 노출하고 주소 정규화에는 쓰지 않는다. BPF program reload 시 stack_id 의미가 reset되므로 `ebpfReady` false 전환 시 resolver cache도 함께 invalidate한다.
 
-resolver의 startup이 실패해도 fail-open 정책으로 stack 메트릭만 skip 하고 기존 drop 메트릭 (`netobs_drop_events_labeled_total`, `netobs_drop_events_flow_total`)은 정상 emit 한다.
+resolver의 startup이 실패해도 fail-open 정책으로 stack 메트릭만 skip하고 기존 drop 메트릭 (`netobs_drop_events_labeled_total`, `netobs_drop_events_flow_total`)은 정상 emit한다.
 
 ### top_function의 의미
 
-`bpf_get_stackid`의 stack 배열은 stack[0] 이 가장 안쪽 frame이라 `kfree_skb_reason` 자체가 항상 stack[0] 에 잡힌다. 그대로 노출하면 모든 drop이 동일 라벨로 묶여 변별력 이 사라지므로 다음 휴리스틱으로 첫 caller frame을 선택한다.
+`bpf_get_stackid`의 stack 배열은 stack[0]이 가장 안쪽 frame이라 `kfree_skb_reason` 자체가 항상 stack[0]에 잡힌다. 그대로 노출하면 모든 drop이 동일 라벨로 묶여 변별력이 사라지므로 다음 휴리스틱으로 첫 caller frame을 선택한다.
 
 - stack[0] 부터 순회
 - 함수명 이 `kfree_skb_reason`, `handle_kfree_skb_reason`, `kfree_skb` 중 하나면 skip
@@ -61,12 +61,12 @@ netobs_drop_stack_total{node, src_namespace, src_workload, drop_reason, drop_cat
 
 self-health refresher는 `netobs_bpf_map_utilization_ratio{map="netobs_drop_stacks"}`로 stack map의 점유율을 노출한다. `BPF_MAP_TYPE_STACK_TRACE`의 entry iterate가 실패하면 refresher는 로그만 남기고 그 주기에는 이 map의 값을 갱신하지 않는다.
 
-resolver 효율은 두 counter로 분리 해 노출한다.
+resolver 효율은 두 counter로 분리해 노출한다.
 
 - `netobs_drop_stack_resolver_cache_hits_total`
 - `netobs_drop_stack_resolver_cache_misses_total`
 
-본 두 counter의 비율로 kallsyms 접근 실패 진단과 cache cap 적정성 판단 이 가능 하다.
+본 두 counter의 비율로 kallsyms 접근 실패 진단과 cache cap 적정성 판단이 가능하다.
 
 ## capability와 kernel 요건
 

@@ -5,7 +5,7 @@ workload-injector의 ServiceAccount가 침해됐다고 가정하고, 그 권한�
 ## 사전 조건
 
 - `deploy/injector/overlays/dev` (또는 base)가 적용된 cluster. controller pod가 떠 있을 필요는 없고 namespace, Role, RoleBinding, ResourceQuota만 있으면 된다
-- 실행 계정이 ServiceAccount를 impersonate 할 수 있어야 한다 (`kubectl --as`). cluster-admin이면 충분하다
+- 실행 계정이 ServiceAccount를 impersonate할 수 있어야 한다 (`kubectl --as`). cluster-admin이면 충분하다
 - Kubernetes 1.25 이상 (Pod Security Admission)
 
 ## 실행

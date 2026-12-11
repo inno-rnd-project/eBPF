@@ -23,7 +23,7 @@
 | 목표 항목 | endpoint (태그) | 판정 |
 |---|---|---|
 | 네트워크 지연 커널 단계 분석 | `latency-breakdown` (network). stage별 p99와 비중, 지배 단계. `ack_wait` 등 수신 경로 포함 | 커버 |
-| 패킷 drop 지점·원인·시점 특정 | `drops` (network). reason과 category와 `drop_stage`, node/pod 귀속, 5-tuple last_seen, kernel stack | 커버 |
+| 패킷 drop 지점·원인·시점 특정 | `drops` (network). reason, category, `drop_stage`, node/pod 귀속, 5-tuple last_seen, kernel stack | 커버 |
 | 워크로드별 간섭 Top-N | `noisy-neighbor` (impact), `pressure` (interference) | 커버 |
 | node와 pod 단위 정보 수집 | `nodes`, `pods` (inventory), `node/{node}` (interference) | 커버 |
 | pod 단위 종합 상세 (health·vitals·cgroup CPU·네트워크) | `pod/{namespace}/{pod}` (interference). 기본 정보 (uid·node·owner)와 pod score 환산 health 3종, limit 대비 사용률, CFS throttle 상세 (throttled 비율·periods·limit cores, cadvisor 노출 시 quota·period), pod 입도 재전송·drop rate와 `max_srtt_seconds` (분위수 아님을 필드명으로 명시). `at` 결합 | 커버 |

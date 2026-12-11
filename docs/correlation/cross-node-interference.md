@@ -39,7 +39,7 @@
 correlation_cross_node_score{victim_node, suspect_node, dimension}
 ```
 
-dimension 라벨 4종 × 노드 페어 수 (n × (n-1))로 cardinality가 cap된다. dev cluster 4 노드 기준 48 series, prod 16 노드 가정 시 960 series로 series 폭주 위험 이 없다. 기존 `correlation_noisy_neighbor_*` 메트릭 셋 은 변경 없이 그대로 emit 된다.
+dimension 라벨 4종 × 노드 페어 수 (n × (n-1))로 cardinality가 cap된다. dev cluster 4 노드 기준 48 series, prod 16 노드 가정 시 960 series로 series 폭주 위험이 없다. 기존 `correlation_noisy_neighbor_*` 메트릭 셋은 변경 없이 그대로 emit된다.
 
 ## 활성 정책
 
@@ -54,7 +54,7 @@ dashboard drill-down navigation (#87), 시간대별 추이 분석 (#88), z-score
 
 ## API 활용
 
-`correlation-exporter`가 `/api/v1/cross-node-interference` endpoint로 cross-node interference snapshot을 JSON으로 노출한다 (#119). 외부 시스템 (운영 자동화 등)이 이 endpoint를 polling하면 Prometheus query를 다시 계산하지 않고 in-memory snapshot을 쓸 수 있다. dashboard의 `Top cross-node interference` panel도 동일 데이터 셋 을 표 형식으로 표시한다.
+`correlation-exporter`가 `/api/v1/cross-node-interference` endpoint로 cross-node interference snapshot을 JSON으로 노출한다 (#119). 외부 시스템 (운영 자동화 등)이 이 endpoint를 polling하면 Prometheus query를 다시 계산하지 않고 in-memory snapshot을 쓸 수 있다. dashboard의 `Top cross-node interference` panel도 동일 데이터 셋을 표 형식으로 표시한다.
 
 ### query 파라미터
 

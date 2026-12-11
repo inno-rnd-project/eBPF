@@ -48,7 +48,7 @@ kubectl apply -f test/injector-examples/memory.yaml
 kubectl apply -f test/injector-examples/network.yaml
 ```
 
-network kind는 iperf3 server (target 노드)와 client (별도 노드) 두 Pod를 spawn 한다. server 측 트래픽이 victim Pod의 latency에 영향을 주는지 측정한다.
+network kind는 iperf3 server (target 노드)와 client (별도 노드) 두 Pod를 spawn한다. server 측 트래픽이 victim Pod의 latency에 영향을 주는지 측정한다.
 
 ### gpu kind
 
@@ -63,9 +63,9 @@ gpu kind는 NVIDIA GPU Operator가 설치되지 않은 노드에서는 Pod가 Pe
 수용 조건 네 가지를 다음 절차로 검증한다(#52).
 
 1. `kubectl apply -f test/injector-examples/cpu.yaml` 직후 `injector_active=1` 시계열이 PodMonitor scrape (15s) 안에 emit되는지 확인
-2. `DURATION` (기본 5분) 종료 시점에 `injector_active`가 `=0`으로 transition 되고 linger 30초 동안 유지되다 사라지는지 확인
-3. `correlation_blast_radius_score`가 victim Pod별로 emit 되며 라벨 셋이 `target_namespace, target_pod, target_node, victim_namespace, victim_pod, victim_pod_uid, kind` 7개를 모두 포함하는지 확인
-4. `correlation_noisy_neighbor_score` (#51 exporter)와 `injector_active=1` 윈도우가 시간상 align 되는지 Grafana cross-reference panel로 확인
+2. `DURATION` (기본 5분) 종료 시점에 `injector_active`가 `=0`으로 transition되고 linger 30초 동안 유지되다 사라지는지 확인
+3. `correlation_blast_radius_score`가 victim Pod별로 emit되며 라벨 셋이 `target_namespace, target_pod, target_node, victim_namespace, victim_pod, victim_pod_uid, kind` 7개를 모두 포함하는지 확인
+4. `correlation_noisy_neighbor_score` (#51 exporter)와 `injector_active=1` 윈도우가 시간상 align되는지 Grafana cross-reference panel로 확인
 
 ## 문제 해결
 

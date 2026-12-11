@@ -6,7 +6,7 @@
 
 - `gpuobs_cuda_stream_synchronize_seconds_*{node, src_namespace, src_pod, src_pod_uid, gpu_uuid}` histogram. `cuStreamSynchronize`의 entry-exit 페어 host wait time 분포. bucket은 `prometheus.ExponentialBuckets(1e-6, 2, 20)`으로 1us 시작 2배 곱 20 bucket
 - `gpuobs_cuda_event_synchronize_seconds_*` histogram. `cuEventSynchronize`의 entry-exit 페어 host wait time. 동일 bucket
-- `gpuobs_cuda_stream_wait_event_total{...}` counter. `cuStreamWaitEvent` 호출 누적. cuStreamWaitEvent는 host blocking 없이 stream에 wait 명령을 enqueue만 하고 즉시 반환하는 non-blocking call이라 latency histogram의 진단 가치가 없어 호출 빈도 counter 로만 노출
+- `gpuobs_cuda_stream_wait_event_total{...}` counter. `cuStreamWaitEvent` 호출 누적. cuStreamWaitEvent는 host blocking 없이 stream에 wait 명령을 enqueue만 하고 즉시 반환하는 non-blocking call이라 latency histogram의 진단 가치가 없어 호출 빈도 counter로만 노출
 - `gpuobs_cuda_symbol_available{symbol="cuStreamSynchronize"}` 등 3종. attach 성공 시 1, 실패 시 0
 - `GPUObsCudaStreamWaitHigh` alert. `cuStreamSynchronize` p99가 100ms를 5분 지속 초과 시 발화
 
@@ -15,7 +15,7 @@
 receive path의 4 stage 분류와 동일하게 동기화 3종도 호출 의미가 다르다.
 
 - `cuStreamSynchronize` host가 stream의 모든 선행 작업 완료를 기다리는 blocking call. wait time = GPU 작업 잔량 + 큐 대기 시간. histogram으로 분포 노출
-- `cuEventSynchronize` host가 event가 recorded 되는 시점을 기다리는 blocking call. wait time = event 직전 작업 완료 시간. histogram으로 분포 노출
+- `cuEventSynchronize` host가 event가 recorded되는 시점을 기다리는 blocking call. wait time = event 직전 작업 완료 시간. histogram으로 분포 노출
 - `cuStreamWaitEvent` GPU 측 dependency만 추가하는 non-blocking call. host wall time은 거의 0. counter로 호출 빈도만 노출
 
 ## 진단 워크플로
@@ -29,15 +29,15 @@ receive path의 4 stage 분류와 동일하게 동기화 3종도 호출 의미�
      wget -qO- 'http://localhost:9090/api/v1/query?query=rate(gpuobs_cuda_stream_synchronize_seconds_sum{src_pod="POD"}[5m])' | jq
    ```
 
-3. wait time의 dominant가 kernel 실행 vs memcpy 인지 추적
+3. wait time의 dominant가 kernel 실행 vs memcpy인지 추적
    - kernel launch rate 높음 + sync wait 높음. kernel 자체 GPU 점유 시간이 길다는 신호. 워크로드의 kernel batch 크기 조정 검토
    - memcpy rate 높음 + sync wait 높음. PCIe 또는 host I/O가 GPU 작업을 따라가지 못함. `node:gpu_pcie_saturation_score:5m` 함께 점검
 4. `gpuobs_cuda_stream_wait_event_total` rate가 함께 상승하면 inter-stream dependency가 많은 워크로드 (pipeline parallelism 등)라 stream 재설계 가능성 검토
 5. dominant cause weighting (#66)의 `pod:host_compute_stall_score:5m`과 cross-reference. GPU idle이 동반되면 host 측 CUDA launch rate 부족 또는 GPU memory 포화가 추가 원인일 수 있다
 
-## 검증
+## 검증 시나리오
 
-dev cluster에서 cuStreamSynchronize, cuEventSynchronize, cuStreamWaitEvent 3종 hook 이 sample을 수집하는지 회귀 가드한다. ResNet50 bench는 launch rate 최대화를 위해 의도적으로 synchronize 호출을 회피해 본 검증에 부적합하므로 명시적 stream / event를 사용하는 별도 워크로드 `test/perf/pytorch-cuda-stream-sync-bench.yaml`을 적용한다.
+dev cluster에서 cuStreamSynchronize, cuEventSynchronize, cuStreamWaitEvent 3종 hook이 sample을 수집하는지 회귀 가드한다. ResNet50 bench는 launch rate 최대화를 위해 의도적으로 synchronize 호출을 회피해 본 검증에 부적합하므로 명시적 stream / event를 사용하는 별도 워크로드 `test/perf/pytorch-cuda-stream-sync-bench.yaml`을 적용한다.
 
 ```sh
 kubectl apply -f test/perf/pytorch-cuda-stream-sync-bench.yaml
@@ -80,4 +80,4 @@ scrape 시점 시리즈 수 상한.
 - NCCL collective 통신 (`ncclAllReduce` 등) symbol의 latency는 이 문서의 메트릭에 포함되지 않는다. build tag `nccl` 이미지의 `gpuobs_nccl_collective_duration_seconds` histogram이 따로 측정하며 활성 절차는 [dcgm-nccl-integration.md](dcgm-nccl-integration.md)에 있다 (#134)
 - CUDA Runtime API의 동기화 symbol (`cudaStreamSynchronize` 등)에는 hook이 없다. Driver API hook으로 PyTorch 같은 Runtime API 워크로드도 대부분 잡히며, libcudart 쪽 hook 대상은 `cudaLaunchKernel`, `cudaMemcpy`, `cudaMemcpyAsync`, `cudaSetDevice` 4종이다
 - `cuStreamWaitEvent`는 non-blocking call이라 host wall time histogram의 진단 가치가 없어 counter로만 노출한다. 실제 GPU 측 wait 시간은 stream / event handle 단위로 추적해야 하는데, handle을 라벨로 두면 cardinality가 폭증하므로 측정하지 않는다
-- entry-exit 페어 측정은 process가 sync 호출 중에 종료되거나 longjmp로 비정상 return 되면 uretprobe가 miss 되어 해당 sample이 누락된다. `sync_starts` map은 LRU_HASH라 stale entry가 자동 evict 되며 metric 동작에는 영향이 없다
+- entry-exit 페어 측정은 process가 sync 호출 중에 종료되거나 longjmp로 비정상 return되면 uretprobe가 miss되어 해당 sample이 누락된다. `sync_starts` map은 LRU_HASH라 stale entry가 자동 evict되며 metric 동작에는 영향이 없다

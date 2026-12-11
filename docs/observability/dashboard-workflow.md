@@ -1,12 +1,12 @@
 # observability overview 운영 가이드
 
-cluster의 이상 신호를 4 단계 (`cluster → node → pod → root cause`)로 좁혀가는 운영 워크플로다. uid `observability-overview`의 Grafana 통합 대시보드 한 화면 안에서 dropdown만으로 drill-down 한다.
+cluster의 이상 신호를 4 단계 (`cluster → node → pod → root cause`)로 좁혀가는 운영 워크플로다. uid `observability-overview`의 Grafana 통합 dashboard 한 화면 안에서 dropdown만으로 drill-down한다.
 
 ## 4 단계 워크플로
 
 ### 단계 1 — cluster overview
 
-대시보드 상단의 4 single-stat (`GPU health`, `CPU health`, `Network health`, `Memory health`)가 입력이다. score는 `cluster:<카테고리>_health_score:5m` recording rule의 산출값으로 0 ~ 1 범위 (1 healthy, 0 worst)다.
+dashboard 상단의 4 single-stat (`GPU health`, `CPU health`, `Network health`, `Memory health`)가 입력이다. score는 `cluster:<카테고리>_health_score:5m` recording rule의 산출값으로 0 ~ 1 범위 (1 healthy, 0 worst)다.
 
 | 색상 | 임계 | 운영 판단 |
 |---|---|---|
@@ -105,15 +105,15 @@ dashboard의 모든 timeline 패널에 `ALERTS{alertstate="firing"}`가 annotati
 
 ## 문제 해결
 
-- **single-stat 이 N/A로 보임**: `cluster:gpu_health_score:5m` 등 recording rule의 base series 부재. GPU 미설치 cluster 또는 traffic 없는 dev cluster에서 정상 동작. promtool 검증과 별개로 Prometheus에서 base 메트릭이 emit 되는지 직접 query로 확인
+- **single-stat이 N/A로 보임**: `cluster:gpu_health_score:5m` 등 recording rule의 base series 부재. GPU 미설치 cluster 또는 traffic 없는 dev cluster에서 정상 동작. promtool 검증과 별개로 Prometheus에서 base 메트릭이 emit되는지 직접 query로 확인
 - **node variable이 비어 있음**: variable query는 `label_values(up{job=~".*agent.*"}, node)`다. 비어 있으면 netobs-agent와 gpuobs-agent의 scrape target이 Prometheus에 등록됐는지 확인한다
 - **pod variable이 비어 있음**: 선택한 node에 `netobs_pod_stage_latency_labeled_seconds_count` 메트릭이 없음. POD_METRICS_ENABLED 환경 변수가 false면 발생
-- **annotation 이 표시 안 됨**: cluster에 firing alert가 없을 때 정상. `kubectl exec`로 prometheus에 직접 query 하면 빈 결과 확인 가능
+- **annotation이 표시 안 됨**: cluster에 firing alert가 없을 때 정상. `kubectl exec`로 prometheus에 직접 query하면 빈 결과 확인 가능
 
 ## 패널 제목 스코프 표기 규칙
 
-pod 스코프 신호와 node 스코프 신호가 한 화면에 공존하므로 (예: node 스코프 memory health가 1.0 인데 pod 스코프 memory_pressure 상위 pod가 동시에 표시), 스코프 오독을 막기 위해 패널 표기는 다음 규칙을 따른다 (#310).
+pod 스코프 신호와 node 스코프 신호가 한 화면에 공존하므로 (예: node 스코프 memory health가 1.0인데 pod 스코프 memory_pressure 상위 pod가 동시에 표시), 스코프 오독을 막기 위해 패널 표기는 다음 규칙을 따른다 (#310).
 
 - pod 스코프 신호 (`pod:*_score:5m` 등)의 제목에 `Node` 접두를 쓰지 않는다. `Pod <신호명> (<분모>, $node)` 형태로 스코프와 분모를 제목에 드러내고, 노드 필터 변수 (`$node`)는 스코프가 아니라 필터임을 제목 괄호로 표시한다
-- 신호의 분모 (pod limit 대비인지 노드 실측인지)와 "1.0 근접이 무엇을 뜻하는지" 를 description에 명시한다. 노드 여유와 무관한 pod limit 대비 신호는 그 무관함을 함께 적는다
+- 신호의 분모 (pod limit 대비인지 노드 실측인지)와 "1.0 근접이 무엇을 뜻하는지"를 description에 명시한다. 노드 여유와 무관한 pod limit 대비 신호는 그 무관함을 함께 적는다
 - 불감대나 clamp 같은 비선형 매핑이 있는 신호 (memory health의 위험 구간 매핑 등)는 매핑 구간을 description에 명시해 "왜 항상 1.0 인가" 류의 오독을 막는다

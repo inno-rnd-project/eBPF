@@ -25,13 +25,13 @@
 2. 이벤트당 µs
    - `5분 동안 누적 CPU 시간`을 같은 구간의 `gpuobs_cuda_kernel_launches_total` 증가량으로 나눔
    - PromQL: `sum(increase(gpuobs_cuda_kernel_launches_total[5m]))`
-   - 주의: `gpuobs_cuda_h2d_bytes_total` / `_d2h_bytes_total` / `_dtod_bytes_total` / `_unknown_dir_bytes_total` 같은 `*_bytes_total` 메트릭은 이벤트마다 bytes 값이 가변이라 increase 자체로는 이벤트 수 분모로 환산할 수 없다. memcpy heavy 워크로드에서 정확한 이벤트당 비용을 산출하려면 별도 events 카운터 노출이 선행되어야 한다 (현재 미노출). 본 문서의 모든 결과는 dispatch가 emit 하는 이벤트 종류 비율이 kernel launch에 압도적으로 치우친 PyTorch ResNet50 워크로드 한정 추정치다
+   - 주의: `gpuobs_cuda_h2d_bytes_total` / `_d2h_bytes_total` / `_dtod_bytes_total` / `_unknown_dir_bytes_total` 같은 `*_bytes_total` 메트릭은 이벤트마다 bytes 값이 가변이라 increase 자체로는 이벤트 수 분모로 환산할 수 없다. memcpy heavy 워크로드에서 정확한 이벤트당 비용을 산출하려면 별도 events 카운터 노출이 선행되어야 한다 (현재 미노출). 본 문서의 모든 결과는 dispatch가 emit하는 이벤트 종류 비율이 kernel launch에 압도적으로 치우친 PyTorch ResNet50 워크로드 한정 추정치다
 3. ringbuf drop 검사
-   - `gpuobs_cuda_events_lost_total`의 5분 increase가 0 이어야 결과가 유효
+   - `gpuobs_cuda_events_lost_total`의 5분 increase가 0이어야 결과가 유효
 
 ## 결정 gate
 
-baseline 대비 uprobe enabled의 추가 CPU 사용이 **30 mCPU 미만** 이면 캐시 도입은 보류한다.
+baseline 대비 uprobe enabled의 추가 CPU 사용이 **30 mCPU 미만**이면 캐시 도입은 보류한다.
 이유: dispatch hot path 비용이 충분히 작아 캐시 자료구조와 두 갈래 lookup 흐름이 도입하는
 복잡도가 정량 효과를 정당화하지 못한다. 30 mCPU 이상의 추가 사용이 측정될 때만 후속 commit
 시리즈 (podmap 자료구조, dispatch 통합, NVML 사이클 일괄 적재)를 진행한다.
@@ -85,7 +85,7 @@ dispatch / buildActiveCudaKeys의 ns/op를 동일 머신에서 직접 측정한 
 | `BenchmarkReaderDispatch_NilResolver` | 34.25 | 0 | resolver 제외 dispatch의 절대 하한 |
 | `BenchmarkReaderDispatch_FakeResolver` | 70.37 | 0 | 동일 PID 반복 호출이라 첫 iter 한 번 miss 후 나머지는 hit로 동작. 사실상 캐시 hit 경로의 또 다른 측정점이며 CacheHit와 거의 같은 값으로 수렴한다 |
 | `BenchmarkReaderDispatch_CacheHit` | **75.28** | 0 | 캐시 hit 일반 경로 (운영 시 절대 다수의 이벤트가 본 경로) |
-| `BenchmarkReaderDispatch_CacheMiss_Slow` | **618,403** | 0 | blocking-syscall 모델 worst case. resolver가 30 µs sleep을 호출하지만 Linux time.Sleep의 OS 스케줄러 그라뉼러리티 영향으로 실측 ns/op는 수백 µs 수준까지 늘어난다. 캐시 hit 와의 절대 차이가 의미 있는 비교 기준이며, 실제 cgroup parse 비용 (~30 µs) 자체는 본 벤치 환경에서 정확히 재현되지 않는다 |
+| `BenchmarkReaderDispatch_CacheMiss_Slow` | **618,403** | 0 | blocking-syscall 모델 worst case. resolver가 30 µs sleep을 호출하지만 Linux time.Sleep의 OS 스케줄러 그라뉼러리티 영향으로 실측 ns/op는 수백 µs 수준까지 늘어난다. 캐시 hit와의 절대 차이가 의미 있는 비교 기준이며, 실제 cgroup parse 비용 (~30 µs) 자체는 본 벤치 환경에서 정확히 재현되지 않는다 |
 | `BenchmarkReaderBuildActiveCudaKeys` | 16,633 | 3 | NVML refresh 사이클에서 64 PID의 cleanup key 생성. 첫 iter만 miss 비용을 내고 그 이후 모두 hit라 평균은 hit 경로 비용에 수렴한다 |
 
 CacheHit가 CacheMiss_Slow 대비 약 **8,200배 빠르다**. 다만 위 표의 CacheMiss_Slow 절대 ns/op
@@ -98,9 +98,9 @@ CacheHit가 CacheMiss_Slow 대비 약 **8,200배 빠르다**. 다만 위 표의 
 
 ### 시점 B 결정 gate 적용
 
-baseline (3.2 mCPU) 대비 uprobe enabled의 추가 사용은 **+737 mCPU** 로, 결정 gate의 30 mCPU
+baseline (3.2 mCPU) 대비 uprobe enabled의 추가 사용은 **+737 mCPU**로, 결정 gate의 30 mCPU
 임계를 약 24배 초과한다. 이벤트당 비용도 27.3 µs로 dispatch hot path가 매 이벤트마다
-`/proc/<pid>/cgroup`을 read + parse 하는 비용이 그대로 누적되는 것으로 해석된다. 따라서 캐시
+`/proc/<pid>/cgroup`을 read + parse하는 비용이 그대로 누적되는 것으로 해석된다. 따라서 캐시
 도입을 진행한다.
 
 ### 시점 C 결과 (캐시 도입 후, v0.3.5)

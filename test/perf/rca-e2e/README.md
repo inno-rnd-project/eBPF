@@ -1,6 +1,6 @@
 # rca-e2e 검증 시나리오
 
-이슈 #71 수용 조건 2번 (workload-injector cpu kind 발화 시 dominant_dimension 이 cpu로 식별)
+이슈 #71 수용 조건 2번 (workload-injector cpu kind 발화 시 dominant_dimension이 cpu로 식별)
 의 자동화된 e2e 검증이다. dev cluster 한정으로 사용하며 prod에서는 실행하지 않는다.
 
 ## 사전 조건
@@ -18,7 +18,7 @@
 ```
 
 본 스크립트는 cpu kind 부하 인가 후 최대 360초 (15초 간격 polling) 안에
-`GPUIdleWithCPUThrottle` alert에 대한 RCA 요약 응답의 `dominant_dimension` 필드가 `cpu` 인지
+`GPUIdleWithCPUThrottle` alert에 대한 RCA 요약 응답의 `dominant_dimension` 필드가 `cpu`인지
 확인한다. 임계값은 `RCA_E2E_TIMEOUT` env로 바꿀 수 있다. 이어서 같은 응답의
 `confidence_score`가 0-1 범위인지, `/metrics`에 `rca_summary_confidence_score` 시리즈가 있는지
 확인한다 (#122). 스크립트는 성공과 실패에 관계없이 종료할 때 injector Job을 삭제한다.

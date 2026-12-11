@@ -96,7 +96,7 @@ The CI workflow [`integration.yml`](.github/workflows/integration.yml) runs the 
 | `NETOBS_DROP_FLOW_MAX_ACTIVE` | `-drop-flow-max-active` | `1024` | Hard cap on the number of (src_namespace, 5-tuple) label sets in the drop flow metric. Once the cap is reached, new flows are rejected and counted in `netobs_flow_guard_rejected_total{guard="drop_flow"}` (#403) |
 | `NETOBS_DROP_STACK_ALLOW_NAMESPACES` | `-drop-stack-allow-namespaces` | *(empty)* | Comma-separated namespace allow-list for the `netobs_drop_stack_total` kernel stack metric (#83). Empty disables emit cluster-wide. See [docs/netobs/drop-stack-capture.md](docs/netobs/drop-stack-capture.md) |
 | `NETOBS_DROP_STACK_MAX_ACTIVE` | `-drop-stack-max-active` | `1024` | Cap on concurrent active 5-tuple flows in the drop stack metric. Independent of `NETOBS_DROP_FLOW_MAX_ACTIVE` |
-| `NETOBS_KALLSYMS_PATH` | `-kallsyms-path` | `/proc/kallsyms` | Path the drop stack symbol resolver parses. Override only when the hostPath mount target differs |
+| `NETOBS_KALLSYMS_PATH` | `-kallsyms-path` | `/proc/kallsyms` | Path the drop stack symbol resolver parses. The base DaemonSet sets `/host/proc/kallsyms`, a hostPath mount of the host `/proc/kallsyms` |
 | `NETOBS_FLOW_ALLOW_NAMESPACES` | `-flow-allow-namespaces` | *(empty)* | Comma-separated namespace allow-list for `netobs_flow_bytes_total` 5-tuple emit (#85). Empty disables emit cluster-wide. See [docs/netobs/flow-tracking.md](docs/netobs/flow-tracking.md) |
 | `NETOBS_FLOW_MAX_ACTIVE` | `-flow-max-active` | `1024` | Per-scrape emit budget for `netobs_flow_bytes_total`. Keys beyond the budget are rejected and counted in `netobs_flow_guard_rejected_total{guard="flow"}` (#403) |
 | `NETOBS_FLOW_SRC_PORT_MODE` | n/a | `full` | `src_port` label mode for `netobs_flow_bytes_total`: `full` keeps the real port, `none` empties the label, `fold` keeps ports 0-1023 and folds the rest into `other`. Unknown values fall back to `full` |
@@ -157,7 +157,7 @@ correlation-exporter는 두 agent의 Prometheus 메트릭을 입력으로 받아
 | `STEP` | `-step` | `30s` | query_range step. Prometheus scrape interval과 일치시킬 것을 권장 |
 | `MIN_SAMPLES` | `-min-samples` | `60` | Pearson 산출 최소 유효 표본 수. NaN / Inf pairwise 제거 후의 개수 |
 | `LAG_STEPS` | `-lag-steps` | `-1,0,1` | 산출할 lag step 콤마 리스트. 양수는 suspect가 victim을 앞서는 방향 |
-| `TOP_N` | `-top-n` | `10` | victim × dimension 그룹당 채택할 noisy neighbor 수. 상한 100 |
+| `TOP_N` | `-top-n` | `10` | victim × victim_signal × dimension 그룹당 채택할 noisy neighbor 수. 상한 100 |
 | `FETCH_TIMEOUT` | `-fetch-timeout` | `30s` | 단일 query_range 호출의 HTTP timeout |
 | n/a | `-extra-metric` | *(empty)* | DefaultMetrics 외에 추가 fetch할 query. flag 다중 지정 가능 |
 | `CROSS_NODE` | `-cross-node` | `true` | cross-node interference layer 토글. 상세는 [docs/correlation/cross-node-interference.md](docs/correlation/cross-node-interference.md) |

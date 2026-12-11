@@ -4,7 +4,7 @@ workload-injector가 사용하는 라이브러리 모음이다. injector binary 
 
 ## 책임 분리
 
-- `loadgen/` — kind별 부하 모듈 (`cpu`, `memory`, `network`, `gpu`)의 공통 인터페이스와 K8s API로 stress Pod를 spawn / cleanup 하는 helper. `gpu`는 CUDA devel 이미지에서 nvcc로 즉석 컴파일한 busy kernel을 duty cycle로 돌려 실제 GPU 점유를 발생시킨다
+- `loadgen/` — kind별 부하 모듈 (`cpu`, `memory`, `network`, `gpu`)의 공통 인터페이스와 K8s API로 stress Pod를 spawn / cleanup하는 helper. `gpu`는 CUDA devel 이미지에서 nvcc로 즉석 컴파일한 busy kernel을 duty cycle로 돌려 실제 GPU 점유를 발생시킨다
 - `blastradius/` — baseline과 impact 두 시계열의 평균 latency 차이를 0 ~ 1 정규화한 score 산출과 victim 후보 식별
 - `safety/` — duration / intensity 상한, cluster Node 라벨 gate, target별 ConfigMap annotation lease로 동시 injection 차단
 - `exporter/` — `injector_active`, `correlation_blast_radius_score`, baseline / impact, self-health 메트릭의 `prometheus.Collector` 구현체
@@ -18,7 +18,7 @@ workload-injector가 사용하는 라이브러리 모음이다. injector binary 
 2. baseline fetch (`correlation.NewPrometheusFetcher`로 `BASELINE_WINDOW` 동안의 victim latency p99 수집)
 3. `injector_active.Set(1)`, namespace 허용 목록 게이트(`safety.CheckSpawnNamespaceAllowed`, `safety.CheckNamespaceAllowed`), 부하 시작(`loadgen.Start`)
 4. `DURATION` 만큼 대기 (ctx cancel 시 즉시 cleanup 흐름)
-5. `injector_active.Set(0)`으로 transition 후 `loadgen.Stop`으로 spawn 한 Pod cleanup
+5. `injector_active.Set(0)`으로 transition한다. spawn한 Pod는 7단계 linger가 끝나 함수가 반환될 때 `loadgen.Stop`(defer)이 정리한다
 6. impact fetch(부하 시작부터 종료까지의 구간만 latency 수집)와 `blastradius.Compute`로 victim별 score 산출
 7. `Collector.ReplaceBlast` 후 `linger` 30초 동안 active=0 메트릭을 유지하다 `ClearActive`로 시계열 emit 중단
 
@@ -45,13 +45,13 @@ workload-injector가 사용하는 라이브러리 모음이다. injector binary 
 
 ## score 기반 자동 트리거
 
-LoadScenario의 `spec.scoreTrigger`가 설정되면 controller가 correlation의 간섭 score를 평가 해 자동으로 부하를 트리거한다. 운영자가 dashboard로 score를 확인 한 뒤 수동으로 LoadScenario를 만드는 과정을 자동화한다.
+LoadScenario의 `spec.scoreTrigger`가 설정되면 controller가 correlation의 간섭 score를 평가해 자동으로 부하를 트리거한다. 운영자가 dashboard로 score를 확인한 뒤 수동으로 LoadScenario를 만드는 과정을 자동화한다.
 
-- 평가 데이터: controller가 `CORRELATION_URL` (기본 `correlation-exporter` Service)의 `/api/v1/noisy-neighbor`를 server-side 필터 (`victim_*`, `suspect_*`, `dimension`)로 단일 query 해 매칭 페어의 최대 score를 산정
-- 트리거 조건: `victimRef`와 suspect (`suspectRef` 생략 시 `targetRef`)의 최대 score가 `scoreThreshold` 이상 이면 부하 run을 트리거. `dimension` 생략 시 전체 차원 중 최대
+- 평가 데이터: controller가 `CORRELATION_URL` (기본 `correlation-exporter` Service)의 `/api/v1/noisy-neighbor`를 server-side 필터 (`victim_*`, `suspect_*`, `dimension`)로 단일 query해 매칭 페어의 최대 score를 산정
+- 트리거 조건: `victimRef`와 suspect (`suspectRef` 생략 시 `targetRef`)의 최대 score가 `scoreThreshold` 이상이면 부하 run을 트리거. `dimension` 생략 시 전체 차원 중 최대
 - poll 주기: `scoreTrigger`가 있으면 `schedule`은 직접 트리거가 아닌 score 평가 poll 주기로 해석되고, 실제 run은 조건 충족 시에만 발생
 - debounce: score가 계속 임계를 넘더라도 `minInterval` (기본 10m) 이내에는 재트리거하지 않음
-- 안전장치: 자동 트리거도 cron 트리거와 동일 한 경로 (`startRun`)로 진행 해 동시성 락 / `maxFailures` suspend / prod 차단 gate를 그대로 적용. 평가 결과 는 `ScoreTriggered` condition (`ThresholdMet` / `BelowThreshold` / `Debounced` / `InvalidThreshold` / `NoScoreProvider` / `ScoreEvalError`)으로 노출
+- 안전장치: 자동 트리거도 cron 트리거와 동일한 경로 (`startRun`)로 진행해 동시성 락 / `maxFailures` suspend / prod 차단 gate를 그대로 적용. 평가 결과는 `ScoreTriggered` condition (`ThresholdMet` / `BelowThreshold` / `Debounced` / `InvalidThreshold` / `NoScoreProvider` / `ScoreEvalError`)으로 노출
 
 예제: `deploy/injector/examples/score-trigger-scenario.yaml`.
 
@@ -67,7 +67,7 @@ severity `info`. workload-injector가 부하 발사 중이라는 사실 자체�
 
 ### BlastRadiusHigh
 
-severity `warning`. 합성 부하가 victim Pod의 latency를 baseline 대비 50 % 이상 증가시킨 경우다.
+severity `warning`. 합성 부하가 victim Pod의 latency를 baseline 대비 50% 이상 증가시킨 경우다.
 
 - alert label의 `victim_namespace/victim_pod`를 확인
 - dashboard의 Blast radius 테이블에서 score가 0.85 이상이면 부하가 운영 워크로드에 명백한 영향을 주는 상태다. 즉시 부하 중단(Job 삭제)을 검토한다
@@ -78,7 +78,7 @@ severity `warning`. 합성 부하가 victim Pod의 latency를 baseline 대비 50
 severity `critical`. binary의 `DurationLimit` (30분)을 넘어 active=1 시계열이 35분 지속된 상태. 정상 lifecycle에서는 절대 발생하지 않는다.
 
 - `kubectl -n ebpf-project get pods -l app.kubernetes.io/name=workload-injector`로 Job Pod 상태 확인. 정상 종료 못한 Pod가 있으면 강제 삭제
-- spawn 된 stress Pod의 잔존 여부 확인: `kubectl get pods -A -l app.kubernetes.io/name=workload-injector,app.kubernetes.io/component=stress`. 잔존 시 수동 cleanup
+- spawn된 stress Pod의 잔존 여부 확인: `kubectl get pods -A -l app.kubernetes.io/name=workload-injector,app.kubernetes.io/component=stress`. 잔존 시 수동 cleanup
 - ConfigMap lease 잔존: `kubectl -n ebpf-stress get configmap -l app.kubernetes.io/component=lease` (lock은 부하 pod 생성 namespace에 둔다). 만료된 lease는 운영자가 직접 삭제 (binary가 만료된 lease를 다음 cycle에 자동 갱신하지만 수동 정리로 즉시 해소)
 
 ## 운영자 사용 절차

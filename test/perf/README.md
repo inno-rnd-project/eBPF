@@ -53,7 +53,7 @@ overhead를 정량 측정하기 위한 표준 워크로드 매니페스트를 �
 3. 측정 명령:
    - `kubectl top pod -n ebpf-project gpuobs-agent-<id>`로 절대 mCPU 측정
    - `gpuobs_cuda_kernel_launches_total`의 `rate(...[1m])`으로 launch rate 산출
-   - `gpuobs_cuda_events_lost_total`의 delta가 0 인지 확인 (0이 아니면 측정 무효)
+   - `gpuobs_cuda_events_lost_total`의 delta가 0인지 확인 (0이 아니면 측정 무효)
 4. 매니페스트 정리: `kubectl delete -f test/perf/<manifest>.yaml`
 
 ### 주의사항

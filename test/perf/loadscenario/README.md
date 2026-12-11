@@ -7,7 +7,7 @@ LoadScenario CRD와 controller가 dev cluster에서 정상 동작하는지, `dep
 - dev overlay가 지정한 controller image(`ghcr.io/inno-rnd-project/workload-injector:<VERSION>`)를 dev cluster가 받을 수 있는 상태
 - `make deploy-injector-dev` 적용으로 CRD `loadscenarios.injector.netobs.io`와 `workload-injector-controller` Deployment와 PodMonitor가 cluster에 반영된 상태
 - `correlation-stress/victim` Pod가 dev cluster에 상주 중. 본 가드가 target으로 사용
-- dev cluster의 어느 Node 라도 `environment=dev` 라벨 보유 (controller의 cluster label gate 통과 조건)
+- dev cluster의 어느 Node라도 `environment=dev` 라벨 보유 (controller의 cluster label gate 통과 조건)
 
 ## 시나리오 개요
 

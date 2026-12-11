@@ -58,7 +58,7 @@ netobs_flow_bytes_total{node, src_namespace, src_workload, src_pod, src_pod_uid,
 - egress (BPF cgroup 주인이 sender): `src_*` = local Pod, `dst_*` = remote peer
 - ingress (BPF cgroup 주인이 receiver): swap 적용으로 `src_*` = remote peer (IP resolve), `dst_*` = local Pod
 
-FlowGuard의 namespace 가드는 swap과 무관하게 본 노드의 local Pod namespace로 검사한다. 운영자가 `NETOBS_FLOW_ALLOW_NAMESPACES`에 등록한 namespace의 Pod이 보내거나 받는 모든 flow의 양 방향이 본 노드 agent에서 captured 된다.
+FlowGuard의 namespace 가드는 swap과 무관하게 본 노드의 local Pod namespace로 검사한다. 운영자가 `NETOBS_FLOW_ALLOW_NAMESPACES`에 등록한 namespace의 Pod이 보내거나 받는 모든 flow의 양 방향이 본 노드 agent에서 capture된다.
 
 ## 양 종단 동시 관측
 
@@ -67,7 +67,7 @@ FlowGuard의 namespace 가드는 swap과 무관하게 본 노드의 local Pod na
 - Pod A의 agent: `(cgroup_A, egress)`와 `(cgroup_A, ingress)` 두 entry
 - Pod B의 agent: `(cgroup_B, egress)`와 `(cgroup_B, ingress)` 두 entry
 
-cgroup_id가 노드별로 다르므로 BPF 측에서는 자동으로 별개 entry로 분리된다. sender convention 덕분에 A의 egress와 B의 ingress는 src와 dst 5-tuple이 같다. 다만 `direction`과 `node` 라벨이 달라 별개 시리즈이므로, cluster 전체를 합산하면 같은 바이트가 두 번 세어진다. 한 방향만 골라 중복을 피한다.
+cgroup_id가 노드별로 다르므로 BPF 측에서는 자동으로 별개 entry로 분리된다. sender convention 덕분에 A의 egress와 B의 ingress는 src와 dst 5-tuple이 같다. 다만 `direction` 라벨이 달라(두 pod가 다른 노드에 있으면 `node`도 다르다) 별개 시리즈이므로, cluster 전체를 합산하면 같은 바이트가 두 번 세어진다. 한 방향만 골라 중복을 피한다.
 
 ```promql
 sum by(...) (netobs_flow_bytes_total{direction="egress"})

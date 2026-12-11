@@ -10,7 +10,7 @@ DCGM과 NCCL 통합은 NVML과 동등 레벨의 leaf 패키지 2종으로 구성
 
 ### `internal/gpuobs/dcgm/`
 
-`Source` 인터페이스가 DCGM 통합의 추상 진입점이다. 메서드 셋은 dcgm-exporter 가용성 health check `Available`과 리소스 정리 `Close` 2종이다. gpuobs는 DCGM hardware counter를 자체 re-export 하지 않고 Prometheus가 dcgm-exporter를 직접 스크랩하므로, 메트릭 forward 경로 (`MetricForward`)는 중복 double-hop이라 제거했다 (#156). production 구현 `httpSource` (`http_source.go`)는 순수 Go HTTP client로 CGO와 libdcgm.so 의존이 없다. 기본 구현 `noopSource`는 `NewNoop()` factory로 생성되며 모든 메서드가 graceful empty 결과를 돌려준다.
+`Source` 인터페이스가 DCGM 통합의 추상 진입점이다. 메서드 셋은 dcgm-exporter 가용성 health check `Available`과 리소스 정리 `Close` 2종이다. gpuobs는 DCGM hardware counter를 자체 re-export하지 않고 Prometheus가 dcgm-exporter를 직접 스크랩하므로, 메트릭 forward 경로 (`MetricForward`)는 중복 double-hop이라 제거했다 (#156). production 구현 `httpSource` (`http_source.go`)는 순수 Go HTTP client로 CGO와 libdcgm.so 의존이 없다. 기본 구현 `noopSource`는 `NewNoop()` factory로 생성되며 모든 메서드가 graceful empty 결과를 돌려준다.
 
 ### `internal/gpuobs/nccl/`
 
@@ -18,13 +18,13 @@ DCGM과 NCCL 통합은 NVML과 동등 레벨의 leaf 패키지 2종으로 구성
 
 `Event` struct는 collective operation 단일 sample의 4개 필드 (`Operation`, `DurationNs`, `RankCount`, `Timestamp`)를 묶는다. NCCL의 `ncclComm` 핸들은 opaque internal struct라 rank count를 BTF로 추출 불가하므로 `RankCount`는 best-effort로 0을 두고 collective의 wall-clock (`DurationNs`)만 측정한다.
 
-## RTX 3090 환경의 graceful degradation 동작
+## DCGM·NCCL 비활성 시 graceful degradation 동작
 
-`GPUOBS_DCGM_ENABLED`와 `GPUOBS_NCCL_ENABLED`의 기본값은 둘 다 false다. DCGM과 NCCL을 켜지 않은 기본 설정에서는 다음과 같이 동작한다.
+`GPUOBS_DCGM_ENABLED`와 `GPUOBS_NCCL_ENABLED`의 기본값은 둘 다 false다. dcgm-exporter가 없고 NCCL profiler를 켜지 않은 환경(예: `GPUOBS_DCGM_ENABLED`를 설정하지 않은 base 구성)에서는 다음과 같이 동작한다.
 
 - `cmd/gpuobs-agent/main.go`가 `dcgm.NewNoop()`과 `nccl.NewNoop()` 인스턴스를 사용한다
 - 두 인스턴스의 `Available()` 결과가 false라 `gpuobs_dcgm_available=0`과 `gpuobs_nccl_profiler_available=0`을 emit한다
-- base 메트릭이 없어 `node:dcgm_pcie_replay_score:5m`과 `node:nccl_collective_stall_score:5m`이 fallback 값 0이 되고, `gpu_idle_cause_weight:5m{cause="dcgm_pcie_replay"}`와 `gpu_idle_cause_weight:5m{cause="nccl_collective_stall"}`은 idle 게이팅 활성 시간대에 weight 0을 emit한다
+- dcgm-exporter가 없어 `DCGM_FI_DEV_PCIE_REPLAY_COUNTER`가 수집되지 않고 NCCL profiler가 꺼져 있으므로 `node:dcgm_pcie_replay_score:5m`과 `node:nccl_collective_stall_score:5m`이 fallback 값 0이 되고, `gpu_idle_cause_weight:5m{cause="dcgm_pcie_replay"}`와 `gpu_idle_cause_weight:5m{cause="nccl_collective_stall"}`은 idle 게이팅 활성 시간대에 weight 0을 emit한다
 - weight가 0인 두 cause는 `cluster:gpu_idle_dominant_cause:5m`의 topk 선택에서 다른 cause를 이기지 못하므로 dominant cause 분류 결과가 달라지지 않는다
 
 dev overlay (`deploy/gpuobs/overlays/dev/patch-daemonset.yaml`)는 `GPUOBS_DCGM_ENABLED=true`와 dev cluster의 dcgm-exporter 경로 (`GPUOBS_DCGM_EXPORTER_URL`)를 설정한다. 따라서 dev cluster에서는 DCGM HTTP source가 켜지고, dcgm-exporter가 응답하면 `gpuobs_dcgm_available`이 1이 된다. NCCL profiler는 dev overlay에서도 꺼져 있다.
@@ -33,11 +33,11 @@ dev overlay (`deploy/gpuobs/overlays/dev/patch-daemonset.yaml`)는 `GPUOBS_DCGM_
 
 ## DCGM 활성 절차
 
-A100 또는 H100 같은 데이터센터 GPU 환경에서 DCGM 통합은 dcgm-exporter HTTP endpoint 방식으로 활성화한다 (#133). 데이터 경로는 다음과 같다. DCGM hardware counter는 dcgm-exporter가 `/metrics`로 노출하고 Prometheus가 dcgm-exporter를 직접 스크랩한다. gpuobs는 본 메트릭을 re-export 하지 않으며, `http_source.go`의 production `Source`는 dcgm-exporter `/metrics`에 HTTP GET 해 200 응답 여부 (가용성)만 확인해 `gpuobs_dcgm_available` self-health gauge를 채운다. 순수 Go HTTP client라 CGO, libdcgm.so 의존, build tag 분리가 모두 필요 없다.
+A100 또는 H100 같은 데이터센터 GPU 환경에서 DCGM 통합은 dcgm-exporter HTTP endpoint 방식으로 활성화한다 (#133). 데이터 경로는 다음과 같다. DCGM hardware counter는 dcgm-exporter가 `/metrics`로 노출하고 Prometheus가 dcgm-exporter를 직접 스크랩한다. gpuobs는 본 메트릭을 re-export하지 않으며, `http_source.go`의 production `Source`는 dcgm-exporter `/metrics`에 HTTP GET 해 200 응답 여부 (가용성)만 확인해 `gpuobs_dcgm_available` self-health gauge를 채운다. 순수 Go HTTP client라 CGO, libdcgm.so 의존, build tag 분리가 모두 필요 없다.
 
 - NVIDIA GPU Operator 또는 standalone manifest로 dcgm-exporter를 배포해 `DCGM_FI_DEV_PCIE_REPLAY_COUNTER`와 `DCGM_FI_DEV_NVLINK_BANDWIDTH_*` 같은 hardware counter를 Prometheus에 emit한다
 - gpuobs-agent에 `GPUOBS_DCGM_ENABLED=true` env (또는 `-dcgm` flag)를 설정해 `dcgm.NewHTTPSource` wire-up을 켠다. dcgm-exporter Service 경로가 기본값 (`http://dcgm-exporter.gpu-operator.svc:9400/metrics`)과 다르면 `GPUOBS_DCGM_EXPORTER_URL` env로 override한다
-- dcgm-exporter가 reachable 하면 `gpuobs_dcgm_available` self-health gauge가 1로 전환된다
+- dcgm-exporter가 reachable하면 `gpuobs_dcgm_available` self-health gauge가 1로 전환된다
 - recording rule `node:dcgm_pcie_replay_score:5m`이 `DCGM_FI_DEV_PCIE_REPLAY_COUNTER`의 rate를 node 단위로 정규화해 base score를 산출하고 (`cluster:dcgm_pcie_replay_score:5m`은 그 cluster max), GPU 유휴 노드로 좁힌 `cluster:gpu_idle_dcgm_pcie_replay_score:5m`을 입력으로 `gpu_idle_cause_weight:5m{cause="dcgm_pcie_replay"}` weight와 `GPUIdleWithDCGMPCIeReplay` alert가 활성화된다
 
 ## NCCL 활성 절차

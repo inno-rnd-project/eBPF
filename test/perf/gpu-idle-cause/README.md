@@ -12,8 +12,8 @@
 
 - 1차 가드: PrometheusRule의 recording rule 7종 과 alert rule 2종 이 적용되어 있는지 직접 inspect
 - 2차 가드: `gpu-network-correlation-dashboard` ConfigMap 안에 panel id 2와 3의 신규 표현식 (`pod:gpu_idle_cause_weight:5m`과 `victim:gpu_idle_dominant_cause_indicator:5m`)이 포함되어 있는지 inspect
-- 3차 가드: 5분 warmup 후 신규 recording rule 7종 이 모두 1개 이상 시리즈 emit 되는지 prometheus query
-- 4차 가드 (warn only): `GPUIdleDominantCauseAmbiguous` 또는 `VictimGPUIdleDominantCauseAmbiguous` alert가 pending 또는 firing 상태인지 확인. idle dev cluster에서는 비어 있을 수 있어 warn 으로만 처리
+- 3차 가드: 5분 warmup 후 신규 recording rule 7종이 모두 1개 이상 시리즈 emit되는지 prometheus query
+- 4차 가드 (warn only): `GPUIdleDominantCauseAmbiguous` 또는 `VictimGPUIdleDominantCauseAmbiguous` alert가 pending 또는 firing 상태인지 확인. idle dev cluster에서는 비어 있을 수 있어 warn으로만 처리
 
 ## 실행
 
@@ -44,8 +44,8 @@
 - `[fatal] recording rule '<name>' 가 PrometheusRule 에 누락`로 떨어지면 `deploy/gpuobs/base/prometheus-rule-idle-cause.yaml`의 `netobs-gpuobs.dominant-cause.recording` group 안에 해당 record가 있는지 확인 후 재배포
 - `[fatal] alert rule '<name>' 가 PrometheusRule 에 누락`로 떨어지면 `netobs-gpuobs.gpu-idle.alerts` group 안에 해당 alert 정의 확인
 - `[fatal] gpu-network-correlation-dashboard ConfigMap 이 ${NAMESPACE} 에 존재 하지 않는다` 또는 `[fatal] dashboard panel 표현식 ... 누락`로 떨어지면 `make deploy-dashboards` 적용 여부와 `deploy/dashboards/gpu-network-correlation.json`의 panel 등록 확인
-- `[fail] timed out waiting for victim 단위 cause weight recording rule series`로 떨어지면 gpu node의 `gpuobs-agent` Pod 상태 (`node:gpu_idle:5m` emit 여부)와 cAdvisor / kube-state-metrics 정상 동작 점검. idle 게이팅 비활성 시간대 (GPU active)에는 weight와 dominant cause 시리즈가 모두 emit 되지 않으므로 GPU idle 시간대에 재실행
+- `[fail] timed out waiting for victim 단위 cause weight recording rule series`로 떨어지면 gpu node의 `gpuobs-agent` Pod 상태 (`node:gpu_idle:5m` emit 여부)와 cAdvisor / kube-state-metrics 정상 동작 점검. idle 게이팅 비활성 시간대 (GPU active)에는 weight와 dominant cause 시리즈가 모두 emit되지 않으므로 GPU idle 시간대에 재실행
 
 ## GPU 부하 워크로드 정책
 
-본 가드는 추가 GPU 부하 워크로드를 spawn 하지 않는다. dev cluster의 자연 cause 신호와 기존 `correlation-stress` namespace 합성 부하만으로 통과 가능하도록 설계되어 있다. 합성 부하가 필요한 경우 별도 `test/perf/*.yaml` workload를 명시 apply 한 뒤 검증 직후 즉시 `kubectl delete`로 정리 한다 (dev 클러스터 상주 금지).
+본 가드는 추가 GPU 부하 워크로드를 spawn하지 않는다. dev cluster의 자연 cause 신호와 기존 `correlation-stress` namespace 합성 부하만으로 통과 가능하도록 설계되어 있다. 합성 부하가 필요한 경우 별도 `test/perf/*.yaml` workload를 명시적으로 apply한 뒤 검증 직후 즉시 `kubectl delete`로 정리한다 (dev 클러스터 상주 금지).

@@ -24,7 +24,7 @@ test/perf/bpf-map-race/verify.sh
 
 ## 한계
 
-- Go race detector와 달리 본 가드는 비결정적 timing 의존이라 false negative (race 발생하지만 검증 시점에 시그널 없음)이 가능. 따라서 1차만 fail-on-miss, 2-3차는 warn-only.
+- Go race detector와 달리 본 가드는 비결정적 timing 의존이라 false negative (race 발생하지만 검증 시점에 시그널 없음)가 가능. 따라서 1차만 fail-on-miss, 2-3차는 warn-only.
 - `flow_bytes`는 dev overlay의 `NETOBS_FLOW_ALLOW_NAMESPACES` env 미설정으로 자연 0일 수 있음. counter 증가 미관측은 warn 처리.
 - iperf3 컨테이너가 dev cluster의 image pull policy `IfNotPresent`로 자연 캐시. air-gapped 환경에서는 사전에 image가 노드에 푸시되어 있어야 함.
 - cross-node 흐름이 의도라 `ebpf-worker1`과 `ebpf-worker2` 두 노드가 모두 Ready 상태여야 통과 가능.
@@ -37,4 +37,4 @@ test/perf/bpf-map-race/verify.sh
 - 클러스터 내부 Pod에서 실행
 - 클러스터 외부에서 실행할 경우 사전에 `kubectl port-forward -n monitoring svc/kube-prometheus-stack-prometheus 9090:9090`으로 port-forward 설정 후 `PROM_NAMESPACE`와 `PROM_SVC`를 localhost 대체 endpoint로 override
 
-본 PR의 dev cluster 검증은 첫 번째 패턴 (노드에서 직접 실행)으로 수행되었다. Prometheus가 도달 불가능한 환경에서는 스크립트 시작 단계의 `/-/ready` 헬스 체크가 fail-fast로 종료 시켜 false positive (Prometheus 장애 시 모든 메트릭이 0으로 반환되어 monotonic 검증이 항상 pass 하는 결함)를 차단한다.
+본 PR의 dev cluster 검증은 첫 번째 패턴 (노드에서 직접 실행)으로 수행되었다. Prometheus가 도달 불가능한 환경에서는 스크립트 시작 단계의 `/-/ready` 헬스 체크가 fail-fast로 종료시켜 false positive (Prometheus 장애 시 모든 메트릭이 0으로 반환되어 monotonic 검증이 항상 pass하는 결함)를 차단한다.

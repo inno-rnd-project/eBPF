@@ -12,7 +12,7 @@ test/perf/pod-level-gpu/verify.sh
 
 ## 가드 단계
 
-- 1차 (fail-on-miss): `gpuobs_mig_mode`와 `gpuobs_mps_active` 시리즈가 둘 다 1 이상 emit 되는지 확인. 본 단계 통과는 self-health 메트릭 wire 정합 보장.
+- 1차 (fail-on-miss): `gpuobs_mig_mode`와 `gpuobs_mps_active` 시리즈가 둘 다 1 이상 emit되는지 확인. 본 단계 통과는 self-health 메트릭 wire 정합 보장.
 - 2차 (fail-on-miss): `pytorch-conv2d-bench` 적용 후 `gpuobs_pod_utilization_percent{src_pod=~"pytorch-.*"}` 시리즈 1 이상 emit 대기 (timeout 기본 300s).
 - 3차 (warn-only): `pod:gpu_util_p95:5m` recording rule 산출 확인. 5분 윈도우 라 bench 가동 시간 부족 시 warn 처리.
 

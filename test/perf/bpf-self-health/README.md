@@ -18,7 +18,7 @@ test/perf/bpf-self-health/verify.sh
 
 ## 가드 단계
 
-- 1차 (fail-on-miss): `netobs_bpf_program_attach_total{program="tcp_sendmsg",result="success"} > 0` 확인. required kprobe가 정상 attach 되어 누적되는 회귀 차단
+- 1차 (fail-on-miss): `netobs_bpf_program_attach_total{program="tcp_sendmsg",result="success"} > 0` 확인. required kprobe가 정상 attach되어 누적되는 회귀 차단
 - 2차 (fail-on-miss): fake symbol env patch + rollout 후 `attach_total{result="failure"}`와 `attach_retry_total{reason="symbol_not_found"}` 시리즈 1 이상 발화 확인. retry budget 소진 후 failure 마감 의미 검증
 - 3차 (cleanup): env unset + rollout으로 시뮬 종료. fake symbol 시리즈는 stale로 남되 정상 program의 신호는 회복
 
@@ -28,4 +28,4 @@ test/perf/bpf-self-health/verify.sh
 - BTF 부재 (`reason=btf_missing`) 시뮬은 BTF-stripped 컨테이너 이미지 빌드 필요
 - verifier_rejected 시뮬은 BPF source의 의도적 invalid 패턴 도입 필요로 본 가드 범위 밖
 
-위 3종 reason의 분류 정확성은 단위 테스트 (`internal/netobs/ebpf/attach_errors_test.go`)가 cover 한다.
+위 3종 reason의 분류 정확성은 단위 테스트 (`internal/netobs/ebpf/attach_errors_test.go`)가 cover한다.

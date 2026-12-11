@@ -1,6 +1,6 @@
 # GPU x network cross-correlation e2e 검증 시나리오
 
-이슈 #86의 GPU-network cross-correlation 통합 패널이 dev cluster에서 정상 emit 되는지 회귀 가드한다. dev cluster 전용이며 prod에서는 실행하지 않는다.
+이슈 #86의 GPU-network cross-correlation 통합 패널이 dev cluster에서 정상 emit되는지 회귀 가드한다. dev cluster 전용이며 prod에서는 실행하지 않는다.
 
 ## 사전 조건
 
@@ -11,12 +11,12 @@
 
 ## 시나리오 개요
 
-- 1차 가드: 신규 recording rule 4종이 동시에 non-empty 시리즈로 emit 되는지 확인 (namespace 필터 없음. dev cluster의 netobs allowlist 설정에 따라 emit 가능 namespace가 달라지므로 회귀 가드는 "어떤 namespace 든 산정 됨" 까지만 보장)
+- 1차 가드: 신규 recording rule 4종이 동시에 non-empty 시리즈로 emit되는지 확인 (namespace 필터 없음. dev cluster의 netobs allowlist 설정에 따라 emit 가능 namespace가 달라지므로 회귀 가드는 "어떤 namespace든 산정됨"까지만 보장)
   - `count(node:gpu_util_ratio:5m) >= 1`
   - `count(node:gpu_memory_used_ratio:5m) >= 1`
   - `count(pod:network_throughput_bps:5m) >= 1`
   - `count(pod:network_p99_latency_seconds:5m) >= 1`
-- 2차 가드 (warn only): correlation overlay 시리즈가 present 한지 확인 하되 비어 있어도 hard fail 시키지 않는다. dev cluster idle 시 noisy_neighbor_score가 emit 되지 않는 정상 동작 케이스를 차단하지 않기 위해 warn 으로만 노출
+- 2차 가드 (warn only): correlation overlay 시리즈가 present한지 확인하되 비어 있어도 hard fail시키지 않는다. dev cluster idle 시 noisy_neighbor_score가 emit되지 않는 정상 동작 케이스를 차단하지 않기 위해 warn으로만 노출
 
 ## 실행
 

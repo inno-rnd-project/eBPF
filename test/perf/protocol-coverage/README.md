@@ -4,7 +4,7 @@ IPv6와 UDP 추적(#103)의 probe가 dev cluster에서 정상 attach되고 기�
 
 ## 사전 조건
 
-- netobs-agent image (`netobs-agent:<VERSION>`)가 dev cluster에 push/load 되어 있는 상태
+- netobs-agent image (`netobs-agent:<VERSION>`)가 dev cluster에 push/load되어 있는 상태
 - `make deploy-netobs-dev` 적용으로 daemonset이 `Running` 상태
 - dev cluster의 자연 IPv4 TCP 트래픽 활성 (Prometheus scrape, kube-apiserver 등)
 - (선택) IPv6 트래픽 합성 부하 활성 시 ip_version=6 시리즈 자연 emit
@@ -14,7 +14,7 @@ IPv6와 UDP 추적(#103)의 probe가 dev cluster에서 정상 attach되고 기�
 - 1차 가드: 신규 6 kprobe (`tcp_v6_rcv`, `tcp_v6_do_rcv`, `udp_sendmsg`, `udp_recvmsg`, `udpv6_sendmsg`, `udpv6_recvmsg`)의 `netobs_bpf_program_loaded == 1` 확인 (timeout 5분)
 - 2차 가드: 기존 IPv4 TCP 회귀 차단. `count(netobs_pod_bytes_total) >= 1` 확인 (BPF struct 확장 후 누적 흐름 유지)
 - 3차 가드 (warn only): `ip_version` 라벨이 붙은 `netobs_flow_bytes_total` 시리즈 존재. flow_bytes는 `NETOBS_FLOW_ALLOW_NAMESPACES`에 있는 namespace만 emit한다. 기본 매니페스트는 `ebpf-project,ebpf-stress,correlation-stress,default`를 설정하므로, 이 namespace들에 트래픽이 없거나 env를 비웠을 때는 시리즈가 없다
-- 4차 가드 (skip 허용): `netobs_send_path_full_latency_seconds`와 `netobs_send_path_segment_count_total` emit 확인(#121). 최대 120초 기다리고, sample이 없으면 실패로 처리하지 않고 건너뛴다
+- 4차 가드 (skip 허용): `netobs_send_path_full_latency_seconds` 시리즈 emit 확인(#121). 통과하면 `netobs_send_path_segment_count_total` 합계를 함께 출력한다. 최대 120초 기다리고, sample이 없으면 실패로 처리하지 않고 건너뛴다
 
 ## 실행
 
@@ -40,7 +40,7 @@ IPv6와 UDP 추적(#103)의 probe가 dev cluster에서 정상 attach되고 기�
 
 ## 실패 시 진단
 
-- `[wait] <symbol> attach 미확인 (loaded=0 또는 scrape 미완)`가 반복되면 다음 점검
+- `[wait] <symbol> attach 미확인 (loaded=0 또는 scrape 미완)`이 반복되면 다음 점검
   - kernel 심볼 존재 확인: `kubectl debug node/<name> --image=alpine:3.18 -ti -- chroot /host grep -E ' <symbol>$' /proc/kallsyms`
   - netobs-agent log의 `attached kprobe/<symbol>` 메시지 확인 (`kubectl logs -n ebpf-project -l app.kubernetes.io/name=netobs-agent`)
   - netobs의 최소 kernel은 5.8이다. 그보다 낮은 노드는 지원하지 않는다([기능별 최소 커널 매트릭스](../../../docs/deploy/kernel-matrix.md))

@@ -5,7 +5,7 @@ LoadScenario CRD와 reconciler 기반 자동 부하 시나리오의 운영 가�
 ## 적용 대상과 비목표
 
 - 적용 대상은 dev cluster의 `environment=dev` 라벨 노드. 운영자가 매일 자정 또는 임의 schedule로 합성 부하를 트리거 해 #89의 z-score spike alert와 #66의 dominant cause 분석 회귀 가드를 자동화하는 흐름.
-- 비목표는 prod cluster 자동 부하 (controller 자체가 dev overlay 한정 배포), 실시간 부하 조정 (dynamic intensity tuning은 별도 follow-up), multi controller HA replicas (leader election으로 단일 active만 허용), LoadScenario dependency graph (다른 LoadScenario 완료 후 trigger), admission webhook 기반 차단 (cluster label gate만 으로 충분 하다는 판단).
+- 비목표는 prod cluster 자동 부하 (controller 자체가 dev overlay 한정 배포), 실시간 부하 조정 (dynamic intensity tuning은 별도 follow-up), multi controller HA replicas (leader election으로 단일 active만 허용), LoadScenario dependency graph (다른 LoadScenario 완료 후 trigger), admission webhook 기반 차단 (cluster label gate만으로 충분하다는 판단).
 
 ## CRD spec 필드
 
@@ -43,13 +43,13 @@ LoadScenario CRD와 reconciler 기반 자동 부하 시나리오의 운영 가�
 
 ## concurrencyPolicy 운영적 의미
 
-- `Forbid`는 진행 중 injection의 lock이 해제될 때까지 다음 run을 skip 한다. 가장 안전한 기본값. lock 충돌은 `Scheduled` condition의 `ForbidLockHeld` reason으로 status에 기록 된다.
-- `Replace`는 진행 중 injection의 lock을 강제 해제 한 뒤 새 run을 트리거한다. 같은 target의 이전 부하가 진행 중 이라도 즉시 새 부하로 전환. 운영 의도 가 명확할 때 만 사용.
-- `Allow`는 다른 target의 진행 중 injection과 병행 가능하지만 동일 target의 동시 Allow는 AcquireLock 자체가 차단한다. 다수 LoadScenario가 서로 다른 target을 동시에 부하를 걸 때 유용.
+- `Forbid`는 진행 중 injection의 lock이 해제될 때까지 다음 run을 skip한다. 가장 안전한 기본값. lock 충돌은 `Scheduled` condition의 `ForbidLockHeld` reason으로 status에 기록된다.
+- `Replace`는 진행 중 injection의 lock을 강제 해제한 뒤 새 run을 트리거한다. 같은 target의 이전 부하가 진행 중이라도 즉시 새 부하로 전환. 운영 의도가 명확할 때만 사용.
+- `Allow`는 다른 target의 진행 중 injection과 병행 가능하지만 동일 target의 동시 Allow는 AcquireLock 자체가 차단한다. 다수 LoadScenario가 서로 다른 target에 동시에 부하를 걸 때 유용.
 
 ## spikeAlertAssertion 발화 관측 기록 흐름
 
-`spec.spikeAlertAssertion = true`이면 controller가 부하 종료 후 5분 polling window 동안 prometheus의 ALERTS 시리즈를 30초 간격으로 query 한다. 다음 4종 alert 중 1종 이라도 `firing` 상태 면 hit로 기록 된다.
+`spec.spikeAlertAssertion = true`이면 controller가 부하 종료 후 5분 polling window 동안 prometheus의 ALERTS 시리즈를 30초 간격으로 query한다. 다음 4종 alert 중 1종이라도 `firing` 상태면 hit로 기록된다.
 
 - `GPUUtilSpikeDetected`
 - `NetworkDropSpikeDetected`
@@ -62,7 +62,7 @@ hit한 alertname 목록은 `status.lastObservedSpikeAlerts`에 기록되고 `con
 
 ## prod cluster 차단 메커니즘
 
-prod cluster 자동 부하 인가 를 차단하기 위해 2 layer 가드가 적용된다.
+prod cluster 자동 부하 인가를 차단하기 위해 2 layer 가드가 적용된다.
 
 - Layer 1 (코드): controller가 reconcile을 호출할 때마다 `safety.CheckClusterLabel`로 `INJECTOR_ALLOW_CLUSTER_LABEL`(기본 `environment=dev`) 라벨이 붙은 Node가 있는지 확인한다. 없으면 `Ready` condition을 `False`(reason `ClusterLabelGate`)로 기록하고 run을 시작하지 않으며 5분 뒤 다시 확인한다
 - Layer 2 (배포): injector overlay 자체가 dev only (`deploy/injector/overlays/dev/`만 존재, prod 부재). prod cluster에 운영자가 의도적으로 적용할 수 없는 구조.
@@ -198,7 +198,7 @@ spec:
 
 ### LoadScenarioReconcilerStalled
 
-`time() - max(loadscenario_reconcile_timestamp_seconds) > 300`이 1분 지속되면 발화한다(critical). 시리즈가 없거나 값이 0이면 발화하지 않는다. reconcile은 부하 인가 시간 동안 기다리지 않고 바로 끝나므로, 시각 갱신이 멈췄다면 controller 자체를 확인한다.
+`time() - max(loadscenario_reconcile_timestamp_seconds) > 300`이 1분 지속되면 발화한다(critical). 시리즈가 없거나 값이 0이면 발화하지 않는다. 이 시각은 reconcile이 실행될 때만 갱신되고, Idle 상태의 CR은 다음 schedule 시각까지 requeue해 기다린다. 그래서 schedule 간격이 5분보다 긴 CR만 있으면 정상 상태에서도 발화할 수 있다. 먼저 CR의 schedule과 `status.lastScheduleTime`이 기대와 맞는지 확인하고, 맞는데도 갱신이 멈췄다면 controller 자체를 확인한다.
 
 - controller pod 상태 확인: `kubectl get pod -n ebpf-project -l app.kubernetes.io/component=controller`
 - leader election lease 확인: `kubectl get lease -n ebpf-project loadscenario.injector.netobs.io`의 holder가 controller pod의 hostname과 같은지 본다
@@ -206,7 +206,7 @@ spec:
 
 ### lock conflict (`condition.Scheduled = False` with `ForbidLockHeld` reason)
 
-`concurrencyPolicy = Forbid`인 LoadScenario가 run을 트리거하려 할 때 같은 target의 lock을 다른 injection이 잡고 있는 상태다. lock은 생성 namespace(배포 기본값 `ebpf-stress`)의 ConfigMap `workload-injector-lock-<targetNamespace>-<targetPod>`이며, `injector.lease/expires` annotation으로 만료 시각을 확인한다. lease는 run이 끝날 때 해제되고, 해제되지 않아도 TTL(duration의 2배)이 지나면 다음 획득 시도가 넘겨받는다.
+`concurrencyPolicy = Forbid`인 LoadScenario가 run을 트리거하려 할 때 같은 target의 lock을 다른 injection이 잡고 있는 상태다. lock은 `LOCK_NAMESPACE`(배포값 `ebpf-stress`)의 ConfigMap `workload-injector-lock-<targetNamespace>-<targetPod>`이며, `injector.lease/expires` annotation으로 만료 시각을 확인한다. lease는 run이 끝날 때 해제되고, 해제되지 않아도 TTL(duration의 2배)이 지나면 다음 획득 시도가 넘겨받는다.
 
 ### spike alert 미발화 (`condition.SpikeAlertObserved = False`)
 

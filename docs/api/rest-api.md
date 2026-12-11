@@ -36,7 +36,7 @@ kubectl port-forward -n ebpf-project svc/swagger-ui 8080:8080
 # 브라우저로 http://localhost:8080 접속
 ```
 
-통합 진입점의 spec 주소는 cluster 내부 Service 이름(`http://correlation-exporter:9830/api/v1/swagger.json`)이다. 이 이름을 해석하지 못하는 환경에서는 spec을 불러오지 못하므로 correlation-exporter 자체 Swagger UI를 쓴다. 자세한 내용은 [deploy/swagger-ui/README.md](../../deploy/swagger-ui/README.md)를 따른다.
+통합 진입점의 spec 주소는 cluster 내부 Service 이름(`http://correlation-exporter:9830/api/v1/swagger.json`)이다. `/api/v1/swagger.json`에는 CORS 헤더가 붙지 않아 다른 출처인 통합 UI에서는 브라우저가 spec 응답을 막으므로, 현재는 correlation-exporter 자체 Swagger UI를 쓴다. 자세한 내용은 [deploy/swagger-ui/README.md](../../deploy/swagger-ui/README.md)를 따른다.
 
 ## 응답 표준
 

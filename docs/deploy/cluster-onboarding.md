@@ -35,7 +35,7 @@ kube-state-metrics와 cadvisor와 node_exporter는 kube-prometheus-stack 번들�
 | `NIC_CAPACITY_BYTES_PER_SEC` | netobs의 `patch-daemonset.yaml` | `1.25e9` (10GbE) | network throughput score 정규화 분모. 25GbE는 `3.125e9` |
 | `GPU_POLL_INTERVAL` | gpuobs의 `patch-daemonset.yaml` | `5s` | NVML 폴링 주기. GPU 수가 많은 노드는 늘린다 |
 | gpuobs `nodeSelector` | gpuobs의 `patch-daemonset.yaml` | `accelerator: nvidia` + opt-in 라벨 | gpuobs를 GPU 노드로 한정하는 스케줄 라벨. GPU 노드 라벨 스킴이 다른 클러스터 (예: `nvidia.com/gpu.present`)는 이 값을 맞춘다. non-GPU 노드 상주는 NVML init 실패 후 비활성 pod만 남는 낭비다. GPU 노드의 `nvidia.com/gpu` taint는 base toleration이 허용한다 (#295) |
-| CUDA/NCCL 라이브러리 경로 | gpuobs의 `patch-daemonset.yaml` (env) | (empty = 자동 순회) | 미지정 시 Debian multiarch와 RHEL lib64와 GPU Operator driver 컨테이너 후보를 순회해 첫 실존 경로에 attach 한다 (#296). 후보 밖 특수 경로만 `GPUOBS_CUDA_LIBCUDA_PATH`와 `GPUOBS_NCCL_LIB_PATH`로 고정한다 |
+| CUDA/NCCL 라이브러리 경로 | gpuobs의 `patch-daemonset.yaml` (env) | (empty = 자동 순회) | 미지정 시 Debian multiarch와 RHEL lib64와 GPU Operator driver 컨테이너 후보를 순회해 첫 실존 경로에 attach한다 (#296). 후보 밖 특수 경로만 `GPUOBS_CUDA_LIBCUDA_PATH`와 `GPUOBS_NCCL_LIB_PATH`로 고정한다 |
 | 이미지 `newTag` | 각 `kustomization.yaml` | 현재 `VERSION` | `make bump` 이 overlays 전체를 자동 갱신하므로 손대지 않는다 |
 | control-plane 관측 포함 | 노드 라벨 (매니페스트 변경 없음) | 미포함 | control-plane 노드에 opt-in 라벨을 붙이면 netobs가 배치된다 (#341, base의 control-plane taint toleration은 스케줄 허용만). apiserver와 etcd 통신 관측이 열리고 master의 hostNetwork pod 귀속은 cgroup 역매핑이 담당한다. etcd latency에 민감한 환경은 라벨 미부여를 권고한다. gpuobs는 GPU가 없어 대상이 아니다 |
 
@@ -63,11 +63,11 @@ kube-state-metrics와 cadvisor와 node_exporter는 kube-prometheus-stack 번들�
 
 4. GHCR pull secret을 생성한다. namespace는 netobs base가 생성하지만 secret을 먼저 두려면 namespace를 선생성한다.
 
-   cluster에 넣는 token은 pull 전용으로 따로 발급한다. 이 secret은 노드의 kubelet이 읽으므로 hostPID로 도는 agent나 노드가 침해되면 유출될 수 있고, 그때 피해가 "비공개 이미지 읽기" 로 끝나게 하려는 것이다.
+   cluster에 넣는 token은 pull 전용으로 따로 발급한다. 이 secret은 노드의 kubelet이 읽으므로 hostPID로 도는 agent나 노드가 침해되면 유출될 수 있고, 그때 피해가 "비공개 이미지 읽기"로 끝나게 하려는 것이다.
 
    - 개인 계정의 token을 넣지 않는다. pull 전용 계정을 만들어 이 프로젝트의 패키지 (`netobs-agent`, `gpuobs-agent`, `correlation-exporter`, `workload-injector`, `rca-summarizer`)에만 Read를 준다 (Package settings의 Manage access). 다른 패키지나 저장소 권한은 주지 않는다
    - token은 classic PAT에 scope `read:packages` 하나만 넣고 만료일을 둔다 (GHCR은 fine-grained token을 받지 않는다). `write:packages`, `delete:packages`, `repo`는 넣지 않는다. 쓰기 권한이 있으면 유출 시 이미지를 덮어쓸 수 있고 cluster는 그 이미지를 host 권한으로 실행한다
-   - `make image-push-*`에 쓰는 push token (`write:packages`)은 빌드하는 장비에만 두고 이 secret에 넣지 않는다. cluster 노드에서 push 했다면 끝난 뒤 `docker logout ghcr.io`로 노드의 자격 증명을 지운다
+   - `make image-push-*`에 쓰는 push token (`write:packages`)은 빌드하는 장비에만 두고 이 secret에 넣지 않는다. cluster 노드에서 push했다면 끝난 뒤 `docker logout ghcr.io`로 노드의 자격 증명을 지운다
    - secret은 `ebpf-project`에만 둔다. 부하 pod namespace (`ebpf-stress`)에는 복제하지 않는다. 부하 pod는 공개 이미지만 쓴다
 
    token을 명령줄 인자로 쓰면 shell history와 프로세스 목록에 남으므로 파일에서 읽는다.
@@ -102,7 +102,7 @@ kube-state-metrics와 cadvisor와 node_exporter는 kube-prometheus-stack 번들�
 
 ## 노드 간 모니터링 포트 개방 (#430)
 
-Prometheus가 상주하는 gpu 노드에서 나머지 노드의 host-network 엔드포인트를 scrape하므로, gpu 노드로부터의 인바운드가 노드 간 네트워크 계층(allowlist)에서 개방되어 있어야 한다. 2026-08 장애에서 gpu 노드가 나머지 3대보다 늦게 합류해 allowlist에서 누락됐고, 52개 target 중 15개(전부 타 노드 host-network 엔드포인트)가 down인 상태가 alert 없이 지속됐다. 양쪽 호스트의 iptables INPUT은 ACCEPT였고 SYN이 정상 송출되는데 대상 노드에 패킷이 0개 도달해, 차단 지점이 OS 방화벽이 아니라 노드 사이 네트워크 계층임이 진단됐다.
+Prometheus가 상주하는 gpu 노드에서 나머지 노드의 host-network endpoint를 scrape하므로, gpu 노드로부터의 인바운드가 노드 간 네트워크 계층(allowlist)에서 개방되어 있어야 한다. 2026-08 장애에서 gpu 노드가 나머지 3대보다 늦게 합류해 allowlist에서 누락됐고, 52개 target 중 15개(전부 타 노드 host-network endpoint)가 down인 상태가 alert 없이 지속됐다. 양쪽 호스트의 iptables INPUT은 ACCEPT였고 SYN이 정상 송출되는데 대상 노드에 패킷이 0개 도달해, 차단 지점이 OS 방화벽이 아니라 노드 사이 네트워크 계층임이 진단됐다.
 
 개방된 포트(gpu 노드 발신 기준 인바운드):
 

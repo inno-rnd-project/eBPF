@@ -10,16 +10,16 @@ Pod-level GPU utilization과 관련된 메트릭 4종과 recording rule 1종이�
 - `gpuobs_pod_mig_utilization_percent{..., mig_uuid, gi_id}`: MIG 활성 환경 한정의 instance 단위 Pod utilization. `mig_uuid`와 `gi_id` (GPU Instance ID) 라벨이 추가 부착되어 동일 device 내 instance 간 분리. parent device의 MIG mode가 `enabled`일 때만 시리즈가 생긴다.
 - `gpuobs_mig_mode{node, gpu_uuid, gpu_index, gpu_model, mode}`: device 단위 MIG 활성 상태. `mode` 라벨은 `enabled` / `disabled` / `unsupported` 3종이며 각 device마다 3 시리즈 모두 0/1로 발행되어 라벨 전환 시 stale 시리즈가 남지 않는다.
 - `gpuobs_mps_active{node, gpu_uuid, gpu_index, gpu_model}`: MPS daemon active 여부 (1=active, 0=inactive). `CUDA_MPS_PIPE_DIRECTORY` env / 기본 경로 / `nvidia-cuda-mps-control` process 3종 OR 로직으로 노드 단위 감지.
-- `pod:gpu_util_p95:5m{node, src_namespace, src_pod, src_pod_uid, gpu_uuid}`: 위 Pod-level utilization의 5분 윈도우 95-percentile recording rule. capacity-trends (#86과 #88)의 GPU 도메인 device-scope fallback 강등이 본 rule 활성화로 회복된다. #120의 `pod:gpu_network_correlation_score:5m` 와의 4 Pod 라벨 join key 정합을 위해 `node`와 `src_pod_uid` 라벨도 함께 보존한다.
+- `pod:gpu_util_p95:5m{node, src_namespace, src_pod, src_pod_uid, gpu_uuid}`: 위 Pod-level utilization의 5분 윈도우 95-percentile recording rule. capacity-trends (#86과 #88)의 GPU 도메인 device-scope fallback 강등이 본 rule 활성화로 회복된다. #120의 `pod:gpu_network_correlation_score:5m`과의 4 Pod 라벨 join key 정합을 위해 `node`와 `src_pod_uid` 라벨도 함께 보존한다.
 
 ## 환경별 동작 매트릭스
 
 `gpuobs_mig_mode`와 `gpuobs_mps_active`의 조합으로 Pod util 메트릭의 정확도 환경을 즉시 파악할 수 있다.
 
 - `mig_mode=enabled` + `mps_active=0`: 가장 정확한 환경. Pod util은 `gpuobs_pod_mig_utilization_percent`에 instance 단위로 분리 발행되며 process attribution 정확.
-- `mig_mode=disabled` + `mps_active=0`: 표준 데이터센터 GPU 환경. Pod util은 `gpuobs_pod_utilization_percent`에 device 단위로 발행. nn.DataParallel 또는 model parallelism workload에서 `gpuobs_cuda_pid_multi_gpu_count`가 nonzero면 attribution 이 best-effort.
+- `mig_mode=disabled` + `mps_active=0`: 표준 데이터센터 GPU 환경. Pod util은 `gpuobs_pod_utilization_percent`에 device 단위로 발행. nn.DataParallel 또는 model parallelism workload에서 `gpuobs_cuda_pid_multi_gpu_count`가 nonzero면 attribution이 best-effort.
 - `mig_mode=unsupported` + `mps_active=0`: consumer GPU (RTX 3090 등) 또는 MIG 미지원 데이터센터 GPU 환경 (dev cluster 기본). Pod util은 동일 메트릭으로 발행되되 graceful degradation 경로. process util의 정확도는 NVML `GetProcessUtilization`의 single-process 점유 시나리오에서 가장 신뢰 가능.
-- 임의 환경 + `mps_active=1`: MPS daemon이 단일 CUDA context를 다수 process로 time-slice 하는 환경. NVML 이 per-process 분할 정보를 노출하지 않아 Pod util 정확도가 떨어진다. dashboard annotation으로 자동 노출되며 운영자는 본 신호 hit 시 절대 수치 해석을 피한다.
+- 임의 환경 + `mps_active=1`: MPS daemon이 단일 CUDA context를 다수 process로 time-slice하는 환경. NVML이 per-process 분할 정보를 노출하지 않아 Pod util 정확도가 떨어진다. dashboard annotation으로 자동 노출되며 운영자는 본 신호 hit 시 절대 수치 해석을 피한다.
 
 ## MIG enable / disable 절차
 
@@ -39,9 +39,9 @@ nvidia-smi mig -i 0 -cci
 nvidia-smi mig -i 0 -lgi
 ```
 
-Kubernetes 노드에서는 nvidia-device-plugin의 MIG strategy 설정도 필요하다. `mig.strategy=single`은 device-plugin이 단일 profile의 instance만 advertise 하고, `mig.strategy=mixed`는 여러 profile을 함께 노출한다. mixed 환경에서는 `nvidia.com/mig-1g.10gb` 같이 profile별 resource name이 노드 라벨로 표시된다.
+Kubernetes 노드에서는 nvidia-device-plugin의 MIG strategy 설정도 필요하다. `mig.strategy=single`은 device-plugin이 단일 profile의 instance만 advertise하고, `mig.strategy=mixed`는 여러 profile을 함께 노출한다. mixed 환경에서는 `nvidia.com/mig-1g.10gb` 같이 profile별 resource name이 노드 라벨로 표시된다.
 
-본 agent는 device-plugin 설정과 무관하게 NVML 단에서 instance를 enumerate 하므로 strategy 변경 후 agent 재시작은 불필요하다. MIG mode 변경 후에는 NVML 핸들 캐싱 정합 위해 gpuobs-agent Pod 1회 재기동을 권장한다.
+본 agent는 device-plugin 설정과 무관하게 NVML 단에서 instance를 enumerate하므로 strategy 변경 후 agent 재시작은 불필요하다. MIG mode 변경 후에는 NVML 핸들 캐싱 정합 위해 gpuobs-agent Pod 1회 재기동을 권장한다.
 
 ## dev cluster (RTX 3090)의 graceful degradation 동작
 
@@ -66,7 +66,7 @@ dev cluster의 RTX 3090 단일 GPU는 MIG 미지원이라 dev cluster 검증은 
 
 - 메트릭 미emit인 경우 우선 `gpuobs_mig_mode` 시리즈가 노출되는지 확인. 시리즈 부재면 nvml init 실패 가능성이 크고 (`/var/log` 또는 Pod log에서 `gpuobs: nvml init` 검색), 시리즈가 있는데 `gpuobs_pod_utilization_percent`만 빈 경우 active CUDA workload 부재 또는 allow-list 미매칭 확인.
 - `gpuobs_mig_mode{mode="unsupported"}`가 데이터센터 GPU (A100/H100)에서 노출되는 경우 MIG 미활성 상태이거나 driver가 MIG capable 모드로 로드되지 않은 경우. `nvidia-smi -q | grep -A 2 MIG`로 capability 확인 후 위 절차로 활성화.
-- `gpuobs_cuda_pid_multi_gpu_count > 0`일 때 `gpuobs_pod_utilization_percent` 값이 흔들리는 경우 nn.DataParallel 또는 model parallelism workload가 단일 process로 multi-GPU 점유 중인 신호. MIG 분할 환경에서는 process가 단일 instance에 bind 되어 본 문제 자연 해소.
+- `gpuobs_cuda_pid_multi_gpu_count > 0`일 때 `gpuobs_pod_utilization_percent` 값이 흔들리는 경우 nn.DataParallel 또는 model parallelism workload가 단일 process로 multi-GPU 점유 중인 신호. MIG 분할 환경에서는 process가 단일 instance에 bind되어 본 문제 자연 해소.
 - `gpuobs_mps_active == 1` 환경에서는 절대 수치로 해석하지 않고 추세 비교에만 쓴다. MPS 분할 정밀화는 지원하지 않는다
 - time-slicing (nvidia-device-plugin `sharing.timeSlicing`) 환경의 Pod util은 NVML sampling window가 time-slice 경계와 정렬 보장이 없어 정확한 wall-clock 분할이 안 된다. 이 환경의 정밀 측정도 지원하지 않는다.
 

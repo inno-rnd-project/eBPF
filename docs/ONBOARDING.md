@@ -34,7 +34,7 @@ flowchart TD
     I --> J[follow-up docs 로 상세 진단]
 ```
 
-alert 발화 경로는 `rca-summarizer`가 webhook을 받아 RCA summary를 산출하는 빠른 진단을 제공하고 dashboard 관찰 경로는 운영자가 `observability-overview` 대시보드에서 cluster에서 node 거쳐 pod로 좁혀가는 drill-down 흐름을 제공한다. 두 경로 모두 dominant cause 또는 noisy neighbor 식별로 수렴하며 최종 단계에서 영역별 follow-up docs로 상세 진단한다.
+alert 발화 경로는 `rca-summarizer`가 webhook을 받아 RCA summary를 산출하는 빠른 진단을 제공하고 dashboard 관찰 경로는 운영자가 `observability-overview` dashboard에서 cluster에서 node를 거쳐 pod로 좁혀가는 drill-down 흐름을 제공한다. 두 경로 모두 dominant cause 또는 noisy neighbor 식별로 수렴하며 최종 단계에서 영역별 follow-up docs로 상세 진단한다.
 
 ## 다음 단계
 
@@ -44,7 +44,7 @@ alert 발화 경로는 `rca-summarizer`가 webhook을 받아 RCA summary를 산�
 
 ## 주요 운영 시나리오
 
-각 시나리오는 진입점 식별과 dashboard drill-down과 cross-reference와 follow-up docs 진입의 4 단계로 구성된다. 모든 시나리오의 dashboard 진입점은 uid `observability-overview`의 통합 대시보드다.
+각 시나리오는 진입점 식별과 dashboard drill-down과 cross-reference와 follow-up docs 진입의 4 단계로 구성된다. 모든 시나리오의 dashboard 진입점은 uid `observability-overview`의 통합 dashboard다.
 
 ### 시나리오 1. GPU 유휴 원인 진단
 
@@ -59,7 +59,7 @@ GPU가 유휴 상태인데 그 원인이 PCIe 점유인지 network pressure인�
 
 ### 시나리오 2. Drop spike 추적
 
-네트워크 패킷 drop이 급증한 시점과 지점 (node와 pod)과 원인 (drop reason)을 특정하는 흐름이다.
+네트워크 패킷 drop이 급증한 시점, 지점(node, pod), 원인(drop reason)을 특정하는 흐름이다.
 
 | 단계 | action |
 |---|---|
@@ -111,7 +111,7 @@ GPU가 유휴 상태인데 그 원인이 PCIe 점유인지 network pressure인�
 - [granger-causality.md](correlation/granger-causality.md): Granger causality와 dominant dimension 운영 가이드
 - [effect-size.md](correlation/effect-size.md): 간섭 영향 크기 (effect size) 운영 가이드
 
-### observability (대시보드와 알림)
+### observability (dashboard와 알림)
 
 - [dashboard-workflow.md](observability/dashboard-workflow.md): observability overview 운영 가이드
 - [drill-down-navigation.md](observability/drill-down-navigation.md): cluster-node-pod drill-down navigation
