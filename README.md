@@ -1,6 +1,8 @@
 # observability-agent
 
-Kubernetes observability agent suite combining eBPF-based network latency tracing (`netobs`), NVML-based GPU state collection (`gpuobs`), and a Pearson correlation Top-N noisy neighbor exporter (`correlation-exporter`). The two agents are deployed as DaemonSets on observed nodes; correlation-exporter is a cluster-wide singleton Deployment that consumes the agents' Prometheus metrics and emits Top-N noisy neighbor series.
+Kubernetes observability agent suite combining eBPF-based network latency tracing (`netobs`), NVML-based GPU state collection (`gpuobs`), and a Pearson correlation Top-N noisy neighbor exporter (`correlation-exporter`). The two agents are deployed as DaemonSets on observed nodes; correlation-exporter is a cluster-wide singleton Deployment that consumes the agents' Prometheus metrics and emits Top-N noisy neighbor series. Two more Deployments complete the suite: `rca-summarizer` receives Alertmanager webhooks and produces a root cause summary per alert, and `workload-injector` generates synthetic load on dev / staging clusters to validate the correlation layer.
+
+처음 읽는 운영자는 [docs/ONBOARDING.md](docs/ONBOARDING.md)에서 전체 흐름과 영역별 문서 색인을 먼저 확인한다. 기여 규칙과 문서 작성 규칙은 [CONTRIBUTING.md](CONTRIBUTING.md)에 있다.
 
 ## Components
 
@@ -10,9 +12,15 @@ Kubernetes observability agent suite combining eBPF-based network latency tracin
 | `gpuobs-agent` | DaemonSet | `:9820` | [`cmd/gpuobs-agent`](cmd/gpuobs-agent) | NVML / CUDA uprobe로 GPU 디바이스 상태, GPU별 메모리 점유, CUDA kernel launch / memcpy를 측정해 `gpuobs_*` 메트릭 emit |
 | `correlation-exporter` | Deployment | `:9830` | [`cmd/correlation-exporter`](cmd/correlation-exporter), [`internal/correlation`](internal/correlation) | 주기적으로 `netobs_*` / `gpuobs_*` 시계열을 fetch해 Pearson 상관계수 산출 후 Top-N noisy neighbor를 `correlation_noisy_neighbor_*` 메트릭으로 emit |
 | `correlation-debug` | CLI (one-shot) | n/a | [`cmd/correlation-debug`](cmd/correlation-debug) | exporter와 동일 라이브러리를 reuse하는 운영자용 1회성 진단 CLI. alert label로 받은 페어를 같은 시점에 재현 |
-| `workload-injector` | Job | `:9840` | [`cmd/workload-injector`](cmd/workload-injector), [`internal/injector`](internal/injector) | dev / staging 환경에서 cpu / network / gpu 합성 부하를 트리거해 correlation 분석 layer 의 산출을 검증. `injector_active` 와 `correlation_blast_radius_score` 메트릭 emit. prod 자동 실행 금지 (cluster label gate) |
+| `rca-summarizer` | Deployment | `:9850` | [`cmd/rca-summarizer`](cmd/rca-summarizer), [`internal/rca`](internal/rca) | Alertmanager webhook(`/webhook`)을 받아 alert별 RCA 매핑과 multi-source cross-reference로 confidence score를 산출하고, 결과를 `/rca?alert=<name>`으로 제공 |
+| `workload-injector` | Deployment (controller), Job (one-shot) | `:9841` (controller metrics), `:9840` (one-shot) | [`cmd/workload-injector`](cmd/workload-injector), [`internal/injector`](internal/injector) | dev / staging 환경에서 cpu, memory, network, gpu 합성 부하를 트리거해 correlation 분석 layer의 산출을 검증. controller는 `LoadScenario` CR을 reconcile하고, one-shot은 Job으로 한 번 실행한다. `injector_active`와 `correlation_blast_radius_score` 메트릭을 emit하며, prod에서는 cluster label gate로 자동 실행을 막는다 |
 
-각 컴포넌트의 상세 동작과 추가 환경변수는 본 문서의 해당 절과 [`internal/correlation/README.md`](internal/correlation/README.md) 를 참고한다.
+각 컴포넌트의 상세 동작과 추가 환경변수는 본 문서의 해당 절과 다음 문서를 참고한다.
+
+- correlation-exporter: [`internal/correlation/README.md`](internal/correlation/README.md)
+- rca-summarizer: [docs/rca/multi-source-mapping.md](docs/rca/multi-source-mapping.md)
+- workload-injector: [`internal/injector/README.md`](internal/injector/README.md), [docs/injector/auto-scenarios.md](docs/injector/auto-scenarios.md)
+- REST API: [docs/api/rest-api.md](docs/api/rest-api.md)
 
 ## Prerequisites
 
@@ -30,18 +38,20 @@ For gpuobs (GPU observer):
 
 ## Local build
 
-```bash
+```sh
 make deps
 make build-netobs-agent          # netobs-agent binary (runs BPF regeneration first)
 make build-gpuobs-agent          # gpuobs-agent binary
 make build-correlation-debug     # one-shot diagnosis CLI (no image)
 make build-correlation-exporter  # cluster Deployment binary
-make build-all                   # every deployable binary (agents + correlation-exporter)
+make build-workload-injector     # synthetic load injector binary
+make build-rca-summarizer        # RCA summarizer binary
+make build-all                   # every deployable binary (agents, correlation-exporter, workload-injector, rca-summarizer)
 ```
 
 ## Local run
 
-```bash
+```sh
 # netobs needs root for BPF loading
 sudo ./bin/netobs-agent -listen :9810 -print-events=true
 
@@ -60,7 +70,7 @@ kubectl port-forward -n monitoring svc/kube-prometheus-stack-prometheus 9090:909
 
 Two test layers run in this repo. Unit tests run via `make test`, which regenerates the bpf2go embed artifacts (`internal/netobs/ebpf/*.o`, `internal/gpuobs/cuda/cudauprobe_*.o`) before invoking `go test -race ./...`; the artifacts are gitignored, so a raw `go test ./...` on a fresh checkout fails to compile until `make generate` and `make generate-gpuobs` have run. Integration tests live under [`internal/gpuobs/integration/`](internal/gpuobs/integration/) behind a `//go:build integration` tag and verify cross-package behavior (kube.Resolver informer ordering, NVML refresh cycle consistency, dispatch hot path branches, opt-out toggle effects, `/metrics` Prometheus text format, kustomize overlay drift) without requiring real BPF kernel attach or real NVIDIA GPUs.
 
-```bash
+```sh
 # Unit tests (regenerates BPF artifacts as prereq, race detector always on)
 make test
 
@@ -83,7 +93,14 @@ The CI workflow [`integration.yml`](.github/workflows/integration.yml) runs the 
 | `POD_FLOW_DST_ENABLED` | `-pod-flow-dst` | `true` | Emit `dst_namespace`/`dst_workload` labels on stage/drop/retrans metrics; disable to keep pre-flow-dst cardinality |
 | `POD_FLOW_DST_UID_ALLOW_NAMESPACES` | `-pod-flow-dst-uid-allow-namespaces` | *(empty)* | Comma-separated namespace allow-list whose Pods receive `dst_pod_uid` labels; empty disables UID emit cluster-wide. Each entry must match RFC1123 DNS label (lowercase alphanumeric + hyphen, 1-63 chars) and is fail-fast validated at startup |
 | `NETOBS_DROP_FLOW_ALLOW_NAMESPACES` | `-drop-flow-allow-namespaces` | *(empty)* | Comma-separated namespace allow-list for `netobs_drop_events_flow_total` 5-tuple emit (#64). Empty disables emit cluster-wide. RFC1123 validated. See [docs/netobs/drop-flow-analysis.md](docs/netobs/drop-flow-analysis.md) |
-| `NETOBS_DROP_FLOW_MAX_ACTIVE` | `-drop-flow-max-active` | `1024` | LRU sampling cap for concurrent active 5-tuple flows in drop flow metric. Older flows are evicted when limit exceeded |
+| `NETOBS_DROP_FLOW_MAX_ACTIVE` | `-drop-flow-max-active` | `1024` | Hard cap on the number of (src_namespace, 5-tuple) label sets in the drop flow metric. Once the cap is reached, new flows are rejected and counted in `netobs_flow_guard_rejected_total{guard="drop_flow"}` (#403) |
+| `NETOBS_DROP_STACK_ALLOW_NAMESPACES` | `-drop-stack-allow-namespaces` | *(empty)* | Comma-separated namespace allow-list for the `netobs_drop_stack_total` kernel stack metric (#83). Empty disables emit cluster-wide. See [docs/netobs/drop-stack-capture.md](docs/netobs/drop-stack-capture.md) |
+| `NETOBS_DROP_STACK_MAX_ACTIVE` | `-drop-stack-max-active` | `1024` | Cap on concurrent active 5-tuple flows in the drop stack metric. Independent of `NETOBS_DROP_FLOW_MAX_ACTIVE` |
+| `NETOBS_KALLSYMS_PATH` | `-kallsyms-path` | `/proc/kallsyms` | Path the drop stack symbol resolver parses. Override only when the hostPath mount target differs |
+| `NETOBS_FLOW_ALLOW_NAMESPACES` | `-flow-allow-namespaces` | *(empty)* | Comma-separated namespace allow-list for `netobs_flow_bytes_total` 5-tuple emit (#85). Empty disables emit cluster-wide. See [docs/netobs/flow-tracking.md](docs/netobs/flow-tracking.md) |
+| `NETOBS_FLOW_MAX_ACTIVE` | `-flow-max-active` | `1024` | Per-scrape emit budget for `netobs_flow_bytes_total`. Keys beyond the budget are rejected and counted in `netobs_flow_guard_rejected_total{guard="flow"}` (#403) |
+| `NETOBS_FLOW_SRC_PORT_MODE` | n/a | `full` | `src_port` label mode for `netobs_flow_bytes_total`: `full` keeps the real port, `none` empties the label, `fold` keeps ports 0-1023 and folds the rest into `other`. Unknown values fall back to `full` |
+| `NIC_CAPACITY_BYTES_PER_SEC` | `-nic-capacity-bytes` | `1.25e9` | Node NIC theoretical capacity in bytes/sec (default 10 GbE), exposed as `netobs_node_nic_capacity_bytes_per_sec` and used as the denominator of the network throughput score |
 | `NODE_NAME` | `-node-name` | *(hostname)* | Observed Kubernetes node name |
 | `KUBE_METADATA_REFRESH` | `-metadata-refresh` | `30s` | cgroup scanner and stale-series cleanup interval |
 | `KUBE_INFORMER_RESYNC` | `-informer-resync` | `10h` | kube informer resync interval; safety-net full-cache replay, keep long (#413) |
@@ -100,9 +117,17 @@ The CI workflow [`integration.yml`](.github/workflows/integration.yml) runs the 
 | `GPUOBS_POD_METRICS_ENABLED` | `-pod-metrics` | `true` | Emit `gpuobs_pod_*` metrics via PID → Pod resolution; disable on large clusters to cap Prometheus cardinality |
 | `KUBE_METADATA_REFRESH` | `-metadata-refresh` | `30s` | Kubernetes informer resync interval; must be > 0. Cheap after #413 node-scoped pod-only informer, and kept short so `informer_sync_lag` stays under the `ObsAgentInformerStale` threshold on quiet nodes |
 | `GPUOBS_CUDA_UPROBE_ENABLED` | `-cuda-uprobe` | `true` | Enable libcuda.so uprobe module emitting `gpuobs_cuda_*` counters; requires the host capabilities listed under "Host requirements" below and a libcuda hostPath mount. Pair with `GPUOBS_POD_METRICS_ENABLED=false` to fully suppress per-pod cardinality on large clusters |
-| `GPUOBS_CUDA_LIBCUDA_PATH` | `-cuda-libcuda-path` | (empty = auto) | Absolute path to host libcuda.so.1 reachable from inside the container. Empty probes the distro candidate paths (Debian multiarch, RHEL lib64, GPU Operator driver container) under the DaemonSet `/host/usr` and `/host/run/nvidia` mounts (#296) |
+| `GPUOBS_CUDA_LIBCUDA_PATH` | `-cuda-libcuda-path` | (empty = auto) | Absolute path to host libcuda.so.1 reachable from inside the container. Empty probes the distro candidate paths (Debian multiarch, RHEL lib64, GPU Operator driver container) under the DaemonSet `/host/usr/lib`, `/host/usr/lib64` and `/host/run/nvidia` mounts (#296) |
 | `GPUOBS_CUDA_DEVICEMAP_REFRESH` | `-cuda-devicemap-refresh` | `1s` | Interval between NVML `RunningProcesses` sweeps that rebuild the PID→GPU map and clean up stale `gpuobs_cuda_*` series; must be > 0 |
 | `GPUOBS_CUDA_LIBCUDART_PATH` | `-cuda-libcudart-path` | *(empty)* | Absolute path to host `libcudart.so` reachable from inside the container. Empty disables CUDA Runtime API attach. libcudart is part of the CUDA Toolkit (not the driver), so host attach only fires when the workload mmaps the same inode (containers that bundle their own libcudart are not covered, see the limitations note below) |
+| `CUDA_LAUNCH_BASELINE_PER_SEC` | `-cuda-launch-baseline` | `10` | Expected CUDA kernel launch rate (Hz), used as the denominator of `pod:host_compute_stall_score:5m` |
+| `GPUOBS_POD_UTIL_ALLOW_NAMESPACES` | `-pod-util-allow-namespaces` | *(empty = all namespaces)* | Comma-separated namespace allow-list for `gpuobs_pod_utilization_percent` emit. See [docs/gpuobs/pod-level-gpu.md](docs/gpuobs/pod-level-gpu.md) |
+| `GPUOBS_CONTENTION_ENABLED` | n/a | `true` | Collect per-pod cgroup pressure (PSI) and emit `gpuobs_pod_*_pressure_ratio`. Active only while per-pod metrics are enabled |
+| `GPUOBS_CGROUP_ROOT` | n/a | `/host/sys/fs/cgroup` | In-container path of the read-only host cgroup2 mount that contention collection resolves pod cgroup paths under |
+| `GPUOBS_DCGM_ENABLED` | `-dcgm` | `false` | Opt-in NVIDIA DCGM integration through the dcgm-exporter HTTP source. See [docs/gpuobs/dcgm-nccl-integration.md](docs/gpuobs/dcgm-nccl-integration.md) |
+| `GPUOBS_DCGM_EXPORTER_URL` | `-dcgm-exporter-url` | `http://dcgm-exporter.gpu-operator.svc:9400/metrics` | dcgm-exporter `/metrics` URL fetched when DCGM integration is enabled |
+| `GPUOBS_NCCL_ENABLED` | `-nccl-profiler` | `false` | Opt-in NCCL collective profiler |
+| `GPUOBS_NCCL_LIB_PATH` | `-nccl-lib-path` | *(empty)* | Absolute path to host `libnccl.so.2` reachable from inside the container |
 
 #### Host requirements
 
@@ -135,20 +160,52 @@ correlation-exporter는 두 agent의 Prometheus 메트릭을 입력으로 받아
 | `TOP_N` | `-top-n` | `10` | victim × dimension 그룹당 채택할 noisy neighbor 수. 상한 100 |
 | `FETCH_TIMEOUT` | `-fetch-timeout` | `30s` | 단일 query_range 호출의 HTTP timeout |
 | n/a | `-extra-metric` | *(empty)* | DefaultMetrics 외에 추가 fetch할 query. flag 다중 지정 가능 |
+| `CROSS_NODE` | `-cross-node` | `true` | cross-node interference layer 토글. 상세는 [docs/correlation/cross-node-interference.md](docs/correlation/cross-node-interference.md) |
+| `SERVICE_IMPACT` | `-service-impact` | `true` | service-impact layer 토글 (node 압박과 workload 단위 latency의 상관) |
+| `CROSS_LEVEL` | `-cross-level` | `true` | cross-level layer 토글 (같은 node의 node 압박과 pod latency의 상관) |
+| `IMPACT_GRAPH` | `-impact-graph` | `true` | 영향 전파 그래프와 `/api/v1/impact-graph` 토글 |
+| `API_CORS_ALLOW_ORIGINS` | `-api-cors-allow-origins` | *(empty)* | REST API의 CORS 허용 origin 콤마 리스트. 비어 있으면 CORS 헤더를 붙이지 않는다 |
+| `RCA_SUMMARIZER_URL` | n/a | `http://rca-summarizer.ebpf-project.svc.cluster.local:9850` | RCA 프록시가 호출하는 rca-summarizer 주소 |
+| `MIN_SUSPECT_SCORE` | `-min-suspect-score` | `0.1` | suspect(cause score) 시계열의 창 안 최대 절댓값이 이 값보다 작으면 페어를 만들기 전에 제외한다. 0 이하이면 이 게이트를 끈다 |
+| `IMPACT_PATH_MAX_DEPTH` | `-impact-path-max-depth` | `5` | 영향 전파 경로 추출의 최대 hop 수 |
+| `IMPACT_PATH_MIN_SCORE` | `-impact-path-min-score` | `0.5` | 경로 엣지로 인정하는 최소 상관 score |
+| `IMPACT_PATH_MAX_PATHS` | `-impact-path-max-paths` | `1024` | 추출 경로 수의 상한 |
+
+### rca-summarizer
+
+| Environment Variable | CLI Flag | Default | Description |
+|---|---|---|---|
+| `LISTEN_ADDR` | `-listen` | `:9850` | `/metrics`, `/webhook`, `/rca`를 노출하는 HTTP listen address |
+| `PROMETHEUS_URL` | `-prometheus-url` | `http://kube-prometheus-stack-prometheus.monitoring.svc:9090` | Prometheus base URL |
+| `CORRELATION_SNAPSHOT_URL` | `-correlation-snapshot-url` | `http://correlation-exporter.ebpf-project.svc:9830/snapshot` | correlation-exporter의 `/snapshot` URL |
+| `WEBHOOK_TIMEOUT` | `-webhook-timeout` | `30s` | webhook 한 건의 RCA summary 산출 제한 시간 |
+| `RCA_CONFIDENCE_THRESHOLD` | `-confidence-threshold` | `0.3` | RCA 메트릭을 emit하는 최소 confidence score. 상세는 [docs/rca/multi-source-mapping.md](docs/rca/multi-source-mapping.md) |
+
+### workload-injector
+
+workload-injector의 환경 변수와 안전 가드는 [`internal/injector/README.md`](internal/injector/README.md)에, `LoadScenario` CR과 namespace 허용 목록은 [docs/injector/auto-scenarios.md](docs/injector/auto-scenarios.md)에 정리되어 있다.
 
 ## Versioning
 
 The `VERSION` file at the repository root is the single source of truth for every agent image tag. `make bump` increments VERSION with **decimal carry** (`0.1.9` → `0.2.0`, `0.9.9` → `1.0.0`) and rewrites every `deploy/*/overlays/*/kustomization.yaml` image tag it discovers via `find`, so newly added agent overlays are picked up automatically without editing the bump rule.
 
-```bash
+```sh
 make bump    # bump VERSION + update every overlay image tag in one step
 ```
+
+### Base image 갱신
+
+Dockerfile의 base 이미지 2종(`golang:1.24-bookworm`, `debian:bookworm-slim`)은 digest로 고정되어 같은 커밋이 항상 같은 이미지로 빌드된다 (#421). 보안 패치 등으로 갱신할 때는 다음 절차를 따른다.
+
+1. `docker buildx imagetools inspect <image>:<tag>`로 최신 digest를 조회한다
+2. Dockerfile의 두 `FROM ...@sha256:` 값을 교체한다
+3. `make image-build-netobs-agent` 등으로 빌드가 성립하는지 확인한 뒤 커밋한다
 
 ## Deploy
 
 ### Overlay matrix
 
-각 컴포넌트 × 각 rollout stage 의 overlay 들이다. 명령은 `make <action>-<overlay>` 패턴을 따른다.
+컴포넌트와 rollout stage별 overlay다. 명령은 `make <action>-<overlay>` 패턴을 따른다.
 
 | Overlay | Component | Stage | Node selector | Image policy |
 |---|---|---|---|---|
@@ -158,11 +215,20 @@ make bump    # bump VERSION + update every overlay image tag in one step
 | `gpuobs-prod` | gpuobs | fleet | `accelerator=nvidia`, `observability.netobs/enabled=true` | `IfNotPresent` |
 | `correlation-dev` | correlation-exporter | cluster singleton | n/a (Deployment, 임의 노드) | `IfNotPresent` (ghcr), `RECONCILE_INTERVAL=1m`, `WINDOW=30m` |
 | `correlation-prod` | correlation-exporter | cluster singleton | n/a (Deployment, 임의 노드) | `IfNotPresent`, 메모리 limit 1Gi 상향 |
+| `rca-summarizer-dev` | rca-summarizer | cluster singleton | n/a (Deployment, 임의 노드) | `IfNotPresent` (ghcr) |
+| `rca-summarizer-prod` | rca-summarizer | cluster singleton | n/a (Deployment, 임의 노드) | `IfNotPresent` |
+| `injector-dev` | workload-injector | dev cluster 한정 | n/a (Deployment, 임의 노드) | `IfNotPresent` (ghcr) |
+| `dashboards` | Grafana dashboard ConfigMap | 공통 | n/a | n/a |
+
+위 표 밖의 overlay 디렉터리는 다음과 같다.
+
+- `deploy/{netobs,gpuobs,correlation,rca-summarizer}/overlays/_template`: 신규 클러스터용 overlay를 만들 때 복사하는 템플릿이다. 절차는 [docs/deploy/cluster-onboarding.md](docs/deploy/cluster-onboarding.md)를 따르며, `make deploy-cluster ENV=<overlay 이름>`으로 한 번에 배포한다
+- `deploy/netobs/overlays/no-sysadmin`, `deploy/gpuobs/overlays/no-ptrace`: capability를 하나씩 뺀 opt-out overlay다. 적용 조건은 [docs/deploy/kernel-matrix.md](docs/deploy/kernel-matrix.md)에 있다
 
 ### Node labels
 
 GPU canary node (hosts both `netobs-dev` and `gpuobs-dev`):
-```bash
+```sh
 kubectl label node gpu \
   accelerator=nvidia \
   observability.netobs/canary=true \
@@ -171,7 +237,7 @@ kubectl label node gpu \
 ```
 
 General worker nodes (targets of `netobs-prod`):
-```bash
+```sh
 kubectl label node ebpf-worker1 observability.netobs/enabled=true --overwrite
 kubectl label node ebpf-worker2 observability.netobs/enabled=true --overwrite
 ```
@@ -181,7 +247,7 @@ kubectl label node ebpf-worker2 observability.netobs/enabled=true --overwrite
 dev overlay도 ghcr 이미지를 `IfNotPresent`로 받으므로 deploy 전에 반드시 push한다. 노드는 이미 받은 태그를 다시 받지 않아 같은 태그를 재push하면 반영되지 않으므로, 코드가 바뀌면 `make bump`로 새 태그를 만든 뒤 push한다.
 
 Replace `<agent>` with `netobs` or `gpuobs`:
-```bash
+```sh
 make build-<agent>-agent          # local binary
 make image-push-<agent>-agent     # build and push ghcr.io/inno-rnd-project/<agent>-agent:<VERSION>
 make render-<agent>-dev           # kustomize dry-run
@@ -190,7 +256,7 @@ make delete-<agent>-dev           # teardown
 ```
 
 correlation-exporter는 `-agent` 접미사 컨벤션 밖에 있어 explicit 타깃을 사용한다.
-```bash
+```sh
 make build-correlation-exporter        # local binary
 make image-push-correlation-exporter   # build and push ghcr.io/inno-rnd-project/correlation-exporter:<VERSION>
 make render-correlation-dev            # kustomize dry-run
@@ -198,9 +264,11 @@ make deploy-correlation-dev            # apply Deployment + ServiceMonitor + Pro
 make delete-correlation-dev            # teardown
 ```
 
+rca-summarizer와 workload-injector도 같은 explicit 타깃 패턴을 따른다. 타깃 이름은 `build-rca-summarizer`, `image-push-rca-summarizer`, `deploy-rca-summarizer-dev`와 `build-workload-injector`, `image-push-workload-injector`, `deploy-injector-dev`다.
+
 ### Prod fleet workflow
 
-```bash
+```sh
 make image-build-<agent>-agent    # build image
 make image-push-<agent>-agent     # push to ghcr.io/inno-rnd-project/<agent>-agent
 make render-<agent>-prod          # kustomize dry-run
@@ -209,7 +277,7 @@ make delete-<agent>-prod          # teardown
 ```
 
 correlation-exporter prod:
-```bash
+```sh
 make image-push-correlation-exporter
 make deploy-correlation-prod
 ```
@@ -217,7 +285,7 @@ make deploy-correlation-prod
 ### Umbrella targets
 
 Operate on every agent at once:
-```bash
+```sh
 make build-all           # every agent binary
 make image-build-all     # every agent image
 make image-push-all      # push every agent image
@@ -225,14 +293,26 @@ make image-push-all      # push every agent image
 
 ## HTTP Endpoints
 
-세 컴포넌트가 같은 endpoint 표면을 노출한다 (netobs: `:9810`, gpuobs: `:9820`, correlation-exporter: `:9830`).
+netobs(`:9810`), gpuobs(`:9820`), correlation-exporter(`:9830`), rca-summarizer(`:9850`)는 다음 공통 endpoint를 노출한다.
 
 | Path | Description |
 |---|---|
 | `/metrics` | Prometheus metrics |
-| `/healthz` | Liveness probe (항상 200) |
+| `/healthz` | Liveness probe |
 | `/readyz` | Readiness probe. correlation-exporter는 첫 reconcile 성공 전까지 503 |
-| `/` | JSON service info (netobs / gpuobs only) |
+| `/` | JSON service info (netobs, gpuobs, rca-summarizer) |
+
+컴포넌트별 추가 endpoint는 다음과 같다.
+
+| Component | Path | Description |
+|---|---|---|
+| gpuobs-agent | `/processes` | GPU를 쓰는 process 목록 |
+| correlation-exporter | `/api/v1/*` | REST API와 Swagger. endpoint 목록은 [docs/api/coverage.md](docs/api/coverage.md), 사용법은 [docs/api/rest-api.md](docs/api/rest-api.md) |
+| correlation-exporter | `/snapshot` | 마지막 reconcile 결과. rca-summarizer가 조회한다 |
+| rca-summarizer | `/webhook` | Alertmanager webhook 수신 (POST) |
+| rca-summarizer | `/rca?alert=<name>` | alert별 RCA summary 조회 (GET) |
+
+workload-injector controller는 `:9841`에서 `/metrics`를, `:9842`에서 health probe를 노출한다.
 
 ## Prometheus Metrics
 
@@ -270,6 +350,12 @@ make image-push-all      # push every agent image
 | `to_devq` | Forwarded to device queue |
 | `retrans` | TCP retransmission |
 | `drop` | Packet drop |
+| `tcp_write_xmit`, `tcp_transmit_skb` | Send path breakdown between `tcp_sendmsg` and the device queue. See [docs/netobs/send-path-stage-latency.md](docs/netobs/send-path-stage-latency.md) |
+| `rcv_nic`, `rcv_demux`, `rcv_established`, `rcv_app`, `ack_wait` | Receive path stages. See [docs/netobs/rcv-path-stage-latency.md](docs/netobs/rcv-path-stage-latency.md) |
+| `connect` | Client-side TCP connection setup, from `tcp_v4_connect` / `tcp_v6_connect` entry to `tcp_finish_connect` |
+| `sock_teardown` | skb freed while a socket is torn down, counted separately from `drop` |
+
+> **More netobs metrics**: The metric table above lists the core series. The remaining series are documented per feature: BPF attach and map self-health (`netobs_bpf_*`) in [docs/netobs/bpf-self-health.md](docs/netobs/bpf-self-health.md), flow and pod byte counters (`netobs_flow_bytes_total`, `netobs_pod_bytes_total`) in [docs/netobs/flow-tracking.md](docs/netobs/flow-tracking.md), drop 5-tuple and kernel stack metrics (`netobs_drop_events_flow_total`, `netobs_drop_stack_total`) in [docs/netobs/drop-flow-analysis.md](docs/netobs/drop-flow-analysis.md) and [docs/netobs/drop-stack-capture.md](docs/netobs/drop-stack-capture.md), TCP state gauges (`netobs_tcp_state_*`) in [docs/netobs/rcv-path-tcp-state.md](docs/netobs/rcv-path-tcp-state.md), and send path segment metrics (`netobs_send_path_*`) in [docs/netobs/send-path-stage-latency.md](docs/netobs/send-path-stage-latency.md).
 
 ### gpuobs
 
@@ -326,11 +412,13 @@ On NVML initialization failure (non-GPU node, driver missing) or when `GPU_METRI
 
 > **GPM hardware requirement**: `gpuobs_device_gpm_utilization_percent` requires a GPM-capable GPU (H100/H200, A100/A30 등 데이터센터 카드). On consumer cards the `nvmlGpmQueryDeviceSupport` call returns unsupported and the agent skips GPM sampling entirely — no series are created. GPM also needs two consecutive samples to compute the first metric, so the very first poll after agent start emits no GPM series even on supported hardware.
 
-> **Why no `gpuobs_pod_sm_utilization_percent`**: NVML's `nvmlDeviceGetProcessUtilization` exposes a 6-second sliding window sampler, which is too coarse for short-lived training steps and can miss bursts entirely. Per-pod compute utilization is deferred until a more precise data source is available; only memory attribution is published in Phase 3.
+> **Per-pod compute utilization**: `gpuobs_pod_utilization_percent` (and `gpuobs_pod_mig_utilization_percent` on MIG-enabled devices) is derived from NVML `DeviceGetProcessUtilization`, whose sampler is too coarse for short-lived training steps and can miss bursts. Its semantics per environment, the namespace allow-list, and the limits are described in [docs/gpuobs/pod-level-gpu.md](docs/gpuobs/pod-level-gpu.md).
+
+> **More gpuobs metrics**: The metric table above lists the core series. The remaining series are documented per feature: CUDA stream and event synchronization latency (`gpuobs_cuda_stream_synchronize_seconds`, `gpuobs_cuda_event_synchronize_seconds`, `gpuobs_cuda_stream_wait_event_total`) in [docs/gpuobs/cuda-sync-latency.md](docs/gpuobs/cuda-sync-latency.md), pod utilization with MIG and MPS state (`gpuobs_pod_utilization_percent`, `gpuobs_mig_mode`, `gpuobs_mps_active`) in [docs/gpuobs/pod-level-gpu.md](docs/gpuobs/pod-level-gpu.md), and DCGM / NCCL integration (`gpuobs_dcgm_available`, `gpuobs_nccl_*`) in [docs/gpuobs/dcgm-nccl-integration.md](docs/gpuobs/dcgm-nccl-integration.md).
 
 > **hostPID requirement**: NVML returns host-namespace PIDs, so the gpuobs DaemonSet sets `hostPID: true` to read `/proc/<pid>/cgroup` for Pod UID extraction.
 
-> **CUDA uprobe environment requirements**: The `gpuobs_cuda_*` counters are produced by attaching user-space probes to libcuda.so via the kernel `perf_uprobe` PMU. This requires (a) `privileged: true` on the agent container; `CAP_BPF`/`CAP_PERFMON`/`CAP_SYS_PTRACE` alone are blocked by typical `kernel.perf_event_paranoid` settings, and (b) a hostPath mount of the host's library tree (`/usr` → `/host/usr`, plus `/run/nvidia` → `/host/run/nvidia` for GPU Operator driver containers) so that the probe is registered against the same inode that other processes mmap. `GPUOBS_CUDA_LIBCUDA_PATH` pins the path explicitly; when empty the agent probes the distro candidate paths (#296).
+> **CUDA uprobe environment requirements**: The `gpuobs_cuda_*` counters are produced by attaching user-space probes to libcuda.so through the `uprobe_multi` BPF link. This requires (a) the kernel and capability set listed under "Host requirements" above (the container stays `privileged: false`), and (b) hostPath mounts of the host's library directories (`/usr/lib` → `/host/usr/lib`, `/usr/lib64` → `/host/usr/lib64`, plus `/run/nvidia` → `/host/run/nvidia` for GPU Operator driver containers) so that the probe is registered against the same inode that other processes mmap. `GPUOBS_CUDA_LIBCUDA_PATH` pins the path explicitly; when empty the agent probes the distro candidate paths (#296).
 
 > **CUDA Runtime API (libcudart) attach**: `cudaLaunchKernel` / `cudaMemcpy` / `cudaMemcpyAsync` are tracked when `GPUOBS_CUDA_LIBCUDART_PATH` is set to a host-side libcudart absolute path that is bind-mounted into the agent container. Empty value (default) disables CUDA Runtime API attach and the corresponding `gpuobs_cuda_symbol_available` series remain at 0. libcudart is part of the CUDA Toolkit (not the driver), so its host inode is shared only with workloads that mmap the same file. Containers that bundle their own libcudart (PyTorch / TensorFlow images that ship `/usr/local/cuda/.../libcudart.so.X.Y`) do not share the host inode, so host-attach uprobes do not fire for them; per-pod inode tracking for that case is a follow-up. Operators who run workloads that link the host libcudart directly (e.g. baremetal CUDA samples or custom binaries) configure the path and add a corresponding hostPath mount via a kustomize patch.
 
@@ -348,8 +436,8 @@ correlation-exporter는 두 agent의 cause score recording rule과 latency 메�
 
 | Metric | Type | Labels | Description |
 |---|---|---|---|
-| `correlation_noisy_neighbor_score` | Gauge | `victim_namespace`, `victim_pod`, `victim_pod_uid`, `suspect_namespace`, `suspect_pod`, `suspect_pod_uid`, `resource_dimension`, `rank` | Pearson 상관계수 최대 절대값 (0-1). suspect 자원 압박과 victim latency 동조 강도. `resource_dimension` ∈ {`cpu`, `memory`, `network`, `gpu`}, `rank`는 1부터 `TOP_N` (기본 10) 까지 |
-| `correlation_noisy_neighbor_lag_seconds` | Gauge | (동일) | score가 최대 절대값을 보인 lag의 초 단위 환산. 양수면 suspect 변동이 victim latency를 N초 선행하는 인과 방향 |
+| `correlation_noisy_neighbor_score` | Gauge | `victim_namespace`, `victim_pod`, `victim_pod_uid`, `suspect_namespace`, `suspect_pod`, `suspect_pod_uid`, `resource_dimension`, `victim_signal`, `rank` | Pearson 상관계수 최대 절대값 (0-1). suspect 자원 압박과 victim 신호의 동조 강도. `resource_dimension` ∈ {`cpu`, `memory`, `network`, `gpu`}, `victim_signal` ∈ {`latency`, `throughput`, `error`, `gpu`}, `rank`는 1부터 `TOP_N`(기본 10)까지 |
+| `correlation_noisy_neighbor_lag_seconds` | Gauge | (동일) | score가 최대 절대값을 보인 lag의 초 단위 환산. 양수면 suspect 변동이 victim 신호보다 N초 앞서는 방향 |
 | `correlation_noisy_neighbor_gone_pod_last_seen_timestamp_seconds` | Gauge | (동일) | suspect나 victim pod가 분석 시점에 `kube_pod_info`에서 사라진 페어에만 emit되는 그 pod의 마지막 확인 시각(unix 초, 창 안에서 확인된 적이 없으면 창 시작). 삭제된 pod가 분석 창에 남은 표본으로 순위에 오른 유령 페어를 가리키며 정상 상태에서는 시리즈가 없다 |
 | `correlation_reconcile_duration_seconds` | Gauge | n/a | 마지막 reconcile cycle의 walltime |
 | `correlation_reconcile_pairs_total` | Counter | n/a | `Correlate` 산출 페어의 누적 합계 |
@@ -361,9 +449,11 @@ correlation-exporter는 두 agent의 cause score recording rule과 latency 메�
 | `correlation_reconcile_last_success_timestamp_seconds` | Gauge | n/a | 마지막 성공 reconcile의 epoch 초. `CorrelationExporterStalled` alert의 입력 |
 | `correlation_reconcile_errors_total` | Counter | n/a | reconcile cycle이 wrapped error로 종료된 횟수의 누적 합계 |
 
-> **카디널리티**: 각 noisy neighbor 엔트리는 동일 라벨 셋으로 `correlation_noisy_neighbor_score`와 `correlation_noisy_neighbor_lag_seconds` 두 gauge를 함께 emit하므로 victim 1000 pod × dimension 4 × rank 10 × metric 2 = 80,000 series가 상한이다. self-health 9종을 더해도 80,009 series. `TOP_N`의 binary-side 상한 100으로 운영자의 입력 실수에 의한 series 폭주를 차단한다.
+> **추가 메트릭**: 위 표는 핵심 시리즈만 싣는다. noisy neighbor 엔트리는 같은 라벨 셋으로 p-value, effect size, causal strength gauge도 함께 emit하며, cross-node, service-impact, cross-level layer와 영향 전파 그래프가 각자의 score gauge를 낸다. 의미와 산정식은 [docs/correlation/granger-causality.md](docs/correlation/granger-causality.md), [docs/correlation/effect-size.md](docs/correlation/effect-size.md), [docs/correlation/cross-node-interference.md](docs/correlation/cross-node-interference.md)에, 전체 목록과 카디널리티 계산은 [`internal/correlation/README.md`](internal/correlation/README.md)에 있다.
 
-> **PrometheusRule alerts**: `deploy/correlation/base/prometheus-rule.yaml`이 세 alert를 정의한다. `CorrelationStrongNoisyNeighbor` (max_abs_value > 0.85가 10분 지속, 사라진 pod가 낀 페어 제외), `CorrelationExporterStalled` (last success가 10분 이상 정체), `CorrelationExporterReconcileErrors` (10분 윈도우 에러 3회 이상). 각 alert의 `runbook_url` annotation이 `internal/correlation/README.md`의 헤딩 anchor와 일치해 운영자가 즉시 대응 절차로 이동 가능하다.
+> **카디널리티**: noisy neighbor 시리즈 수는 victim pod 수, `victim_signal`, `resource_dimension`, `rank`, gauge 종류의 곱에 비례한다. `TOP_N`은 binary에서 100으로 상한을 두어 입력 실수로 series가 폭증하지 않게 한다.
+
+> **PrometheusRule alerts**: `deploy/correlation/base/prometheus-rule.yaml`이 다섯 alert를 정의한다. `CorrelationStrongNoisyNeighbor`, `CorrelationExporterMetricsAbsent`, `CorrelationExporterStalled`, `CorrelationExporterReconcileErrors`, `CorrelationExporterPartialFetch`다. 각 alert의 `runbook_url` annotation은 [`internal/correlation/README.md`](internal/correlation/README.md)의 같은 이름 절을 가리키며, 발화 조건과 대응 절차는 그 절에 있다.
 
 ## Performance & overhead measurement
 
@@ -371,7 +461,7 @@ The CUDA uprobe dispatch hot path includes a PID-to-PodIdentity cache (introduce
 
 ## Dashboards
 
-`deploy/dashboards/` 에 5 개의 Grafana dashboard 가 ConfigMap 으로 배포된다. Grafana sidecar 가 `grafana_dashboard=1` label 로 자동 발견한다. uid 와 역할은 다음과 같다.
+`deploy/dashboards/`의 Grafana dashboard 8개가 ConfigMap으로 배포된다. Grafana sidecar가 `grafana_dashboard=1` label로 자동 발견한다. uid와 역할은 다음과 같다.
 
 | Dashboard | uid | 역할 |
 |---|---|---|
@@ -380,8 +470,11 @@ The CUDA uprobe dispatch hot path includes a PID-to-PodIdentity cache (introduce
 | gpuobs | `gpuobs-overview` | GPU 상세 (device utilization, throttle reason, GPM, NVML 메트릭 카탈로그) |
 | correlation noisy neighbor | `correlation-overview` | `correlation-exporter` (#51) 산출의 Top-N noisy neighbor 분석 |
 | workload injector | `workload-injector` | `workload-injector` (#52) 합성 부하 timeline 과 blast radius heatmap |
+| GPU x network cross-correlation | `gpu-network-correlation` | GPU와 network 신호의 cross-correlation 통합 패널. 상세는 [docs/observability/gpu-network-correlation.md](docs/observability/gpu-network-correlation.md) |
+| pod drill-down | `pod-drilldown` | 단일 pod의 상세 view |
+| rca-summarizer | `rca-summarizer` | `rca-summarizer`의 RCA 산출 현황 |
 
-운영자는 평상시 `observability overview` 에서 cluster 전체 상태를 보다가 이상 신호가 잡히면 노드 / Pod 단계 drill-down 후 필요시 4 개의 detailed view 로 이동한다. 워크플로 상세는 [docs/observability/dashboard-workflow.md](docs/observability/dashboard-workflow.md) 에 정리되어 있다.
+운영자는 평상시 `observability overview`에서 cluster 전체 상태를 보다가 이상 신호가 잡히면 node, pod 단계로 drill-down한 뒤 필요하면 상세 dashboard로 이동한다. 워크플로 상세는 [docs/observability/dashboard-workflow.md](docs/observability/dashboard-workflow.md)에, dashboard 간 이동 규칙은 [docs/observability/drill-down-navigation.md](docs/observability/drill-down-navigation.md)에 정리되어 있다.
 
 ## Observability — netobs/gpuobs Correlation
 
@@ -395,25 +488,18 @@ netobs와 gpuobs는 동일한 4개 라벨 키 (`node`, `src_namespace`, `src_pod
 | `netobs_pod_stage_latency_labeled_seconds` | `node`, `src_namespace`, `src_pod`, `src_pod_uid` | `stage`, `traffic_scope`, `direction` |
 | `gpuobs_pod_memory_used_bytes` | `node`, `src_namespace`, `src_pod`, `src_pod_uid` | `gpu_uuid`, `gpu_index` |
 
-`netobs_pod_stage_events_total` / `netobs_pod_stage_latency_seconds` 등 workload-level (`src_workload`) 메트릭은 pod-instance 키 셋이 다르므로 본 join 대상이 아니다. gpuobs `_device_*` 메트릭(`gpu_uuid` / `gpu_index` 만 가짐) 은 노드 / GPU 단위 분석용으로 별도 group 처리한다.
-
-### Base image 갱신 (#421)
-
-Dockerfile 의 base 이미지 2종 (`golang:1.24-bookworm`, `debian:bookworm-slim`) 은 digest 로 고정되어 같은 커밋이 항상 같은 이미지로 빌드된다. 보안 패치 등으로 갱신할 때는 다음 절차를 따른다.
-
-1. `docker buildx imagetools inspect <image>:<tag>` 로 최신 digest 를 조회한다
-2. Dockerfile 의 두 `FROM ...@sha256:` 값을 교체한다
-3. `make image-build-netobs-agent` 등으로 빌드가 성립하는지 확인 후 커밋한다
+`netobs_stage_events_labeled_total` / `netobs_stage_latency_labeled_seconds` 등 workload-level (`src_workload`) 메트릭은 pod-instance 키 셋이 다르므로 본 join 대상이 아니다. gpuobs `_device_*` 메트릭(`gpu_uuid` / `gpu_index`만 가짐)은 노드 / GPU 단위 분석용으로 별도 group 처리한다.
 
 ### Recording rules (`deploy/gpuobs/base/prometheus-rule-*.yaml`)
 
-PrometheusRule CR `netobs-gpuobs-correlation` 에 group `netobs-gpuobs.recording` (interval 30s) 으로 배포한다. agent base kustomization에 포함되어 `make deploy-gpuobs-{dev,prod}` 시 함께 배포된다.
+gpuobs base는 PrometheusRule CR 5개(`netobs-gpuobs-network`, `netobs-gpuobs-idle-cause`, `netobs-gpuobs-device`, `netobs-gpuobs-capacity-anomaly`, `netobs-gpuobs-alerts`)를 배포한다. 아래 record는 `netobs-gpuobs-network`의 group `netobs-gpuobs.recording` (interval 30s)에 있다. 모두 agent base kustomization에 포함되어 `make deploy-gpuobs-{dev,prod}` 시 함께 배포된다.
 
 | Record | 단위 | 표현식 골자 |
 |---|---|---|
 | `node:gpu_util_p95:5m` | 0-100 | `max by(node) (quantile_over_time(0.95, gpuobs_device_utilization_percent[5m]))` |
+| `pod:gpu_util_p95:5m` | 0-100 | `max by(node, src_namespace, src_pod, src_pod_uid, gpu_uuid) (quantile_over_time(0.95, gpuobs_pod_utilization_percent[5m]))` |
 | `pod:gpu_memory_used_avg:5m` | bytes | `avg_over_time(gpuobs_pod_memory_used_bytes[5m])` |
-| `pod:network_egress_rate:5m` | events/sec | `sum by(node, src_namespace, src_pod, src_pod_uid) (rate(netobs_pod_stage_events_labeled_total{direction="egress"}[5m]))` |
+| `pod:network_egress_rate:5m` | bytes/sec | `sum by(node, src_namespace, src_pod, src_pod_uid) (rate(netobs_pod_bytes_total{direction="egress",layer="nic"}[5m]))` |
 | `node:gpu_throttle_seconds:rate5m` | seconds/sec | `sum by(node, reason) (rate(gpuobs_device_throttle_violation_seconds_total[5m]))` |
 | `node:gpu_power_headroom_watts` | watts | `min by(node) (gpuobs_device_power_limit_watts - gpuobs_device_power_usage_watts)` — 노드 내 가장 위험한 GPU 기준 |
 | `pod:gpu_memory_utilization_ratio:5m` | 0-1 | `avg_over_time(gpuobs_pod_memory_used_bytes[5m]) / on(node, gpu_uuid, gpu_index) group_left() gpuobs_device_memory_total_bytes` |
@@ -424,7 +510,7 @@ PrometheusRule CR `netobs-gpuobs-correlation` 에 group `netobs-gpuobs.recording
 
 > **빈 시리즈 정상 케이스**: `pod:gpu_memory_used_avg:5m` / `pod:gpu_memory_utilization_ratio:5m` 는 GPU를 사용하는 Pod이 없으면 base 시리즈가 부재해 빈 결과를 산출한다. `node:gpu_ecc_errors:rate5m` 은 컨슈머 GPU(RTX 3090 등) 에서 ECC 미지원으로 base 시리즈 자체가 발행되지 않아 빈 결과가 정상 동작이다.
 
-> **rule 명명 규칙 — `pod:network_egress_rate:5m` 단위**: netobs는 byte 카운터를 노출하지 않으므로 본 record 의 단위는 events/sec(이벤트 빈도) 이며 byte rate가 아님. dashboard에서 "egress 트래픽 강도" 추세 지표로 활용한다.
+> **`pod:network_egress_rate:5m` 단위**: 본 record는 `netobs_pod_bytes_total{direction="egress",layer="nic"}`에서 산출하며 단위는 bytes/sec다. UDP는 NIC 단계에서 계상하지 않으므로 이 시리즈에서 빠지고, UDP를 포함한 syscall 관점의 egress는 `layer="l4"` 원시 시리즈로 조회한다. Mbps 단위와 방향별 값은 같은 카운터에서 산출하는 `pod:network_mbps:5m`을 쓴다.
 
 ### PromQL 예제
 
@@ -498,17 +584,17 @@ node:gpu_temperature_headroom_celsius{threshold="slowdown"} < 5
 
 dev 배포 후 PrometheusRule 등록 + 시리즈 산출을 다음 절차로 확인한다.
 
-```bash
+```sh
 # 1) PrometheusRule CR 등록 확인
 kubectl -n ebpf-project get prometheusrules
 
 # 2) Prometheus operator pickup 확인 (rule 파일이 mount되었는지)
 PROM_POD=$(kubectl -n monitoring get pod -l app.kubernetes.io/name=prometheus -o jsonpath='{.items[0].metadata.name}')
 kubectl -n monitoring exec $PROM_POD -c prometheus -- \
-  ls /etc/prometheus/rules/prometheus-kube-prometheus-stack-prometheus-rulefiles-0/ | grep correlation
+  ls /etc/prometheus/rules/prometheus-kube-prometheus-stack-prometheus-rulefiles-0/ | grep netobs-gpuobs
 
-# 3) 각 record가 산출하는 시리즈 수 확인 (rule 10종 전체)
-for q in 'node:gpu_util_p95:5m' 'pod:gpu_memory_used_avg:5m' 'pod:network_egress_rate:5m' \
+# 3) 각 record가 산출하는 시리즈 수 확인 (rule 11종 전체)
+for q in 'node:gpu_util_p95:5m' 'pod:gpu_util_p95:5m' 'pod:gpu_memory_used_avg:5m' 'pod:network_egress_rate:5m' \
          'node:gpu_throttle_seconds:rate5m' 'node:gpu_power_headroom_watts' \
          'pod:gpu_memory_utilization_ratio:5m' 'node:gpu_ecc_errors:rate5m' \
          'node:gpu_energy_watts_avg:5m' 'node:gpu_pcie_replay:rate5m' \
@@ -523,6 +609,6 @@ done
 ## Notes
 
 - If `bpf/netlat.bpf.c` changes, regenerate the embedded BPF artifacts first:
-  ```bash
+  ```sh
   make generate
   ```
