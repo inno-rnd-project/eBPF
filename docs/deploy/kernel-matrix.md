@@ -24,7 +24,7 @@ netobs DaemonSet 의 base 는 `CAP_SYS_ADMIN` 을 포함한다. Ubuntu 커널 �
 판정은 다음 순서로 한다.
 
 - 전 노드의 값 확인: `for n in $(kubectl get nodes -o name | cut -d/ -f2); do kubectl debug node/$n -it --image=busybox -- cat /host/proc/sys/kernel/perf_event_paranoid; done` 또는 각 노드에서 `sysctl kernel.perf_event_paranoid` 를 읽는다. DaemonSet 은 노드별 capability 분기가 없으므로 **한 노드라도 3 이상이면 적용하지 않는다**
-- 적용 후 attach 전수 검증: `netobs_bpf_program_loaded` 가 전 심볼에서 1 인지, `netobs_bpf_program_attach_total` 이 증가하고 `netobs_bpf_program_attach_retry_total` 이 늘지 않는지 확인한다. 실패 시 `NetObsBpfProgramNotLoaded` 계열 alert 가 발화한다
+- 적용 후 attach 전수 검증: `netobs_bpf_program_loaded` 가 전 심볼에서 1 인지, `netobs_bpf_program_attach_total` 이 증가하고 `netobs_bpf_program_attach_retry_total` 이 늘지 않는지 확인한다. 실패 시 `NetObsBpfProgramUnavailable` (`netobs_bpf_program_loaded == 0`)과 `NetObsBpfAttachFailureHigh` alert가 발화한다
 - 실측 신호가 하나라도 어긋나면 즉시 patch 를 되돌린다. attach 실패는 관측 전면 중단이라 부분 degrade 가 아니다
 
 현재 이 클러스터의 전 노드는 paranoid 4 (Ubuntu) 이므로 본 overlay 를 적용하지 않는다. overlay 는 표준 커널 클러스터로 확장할 때 쓰며, 렌더 결과는 `kubectl kustomize deploy/netobs/overlays/no-sysadmin` 으로 확인한다.

@@ -6,9 +6,24 @@
 누적된다. 본질 라벨 (메트릭이 가리키는 실체를 식별하는 라벨) 로 그룹화하면 active 시리즈와
 stale 시리즈가 단일 line 으로 통합되어 dashboard 에 의도된 1 시리즈만 보인다 (#76).
 
-raw 메트릭의 `pod` 와 `instance` 라벨은 troubleshooting 추적용으로 Prometheus 에 그대로
-노출 유지한다. ServiceMonitor `metricRelabelings` 로 라벨 자체를 drop 하는 근본 해결은 본
-표준 범위 밖이며 별도 follow-up 이슈로 추적한다.
+agent의 `pod`와 `instance` 라벨은 이후 ServiceMonitor가 scrape 단계에서 제거한다 (#178,
+`deploy/netobs/base/servicemonitor.yaml`과 `deploy/gpuobs/base/servicemonitor.yaml`의
+`relabelings`, `metricRelabelings`). 본질 라벨 그룹화 표준은 그와 별개로 유지한다.
+
+## dashboard 목록
+
+`kustomization.yaml`의 `configMapGenerator`가 JSON 파일마다 ConfigMap 하나를 만든다.
+
+| 파일 | uid | ConfigMap |
+|---|---|---|
+| `overview.json` | `observability-overview` | `overview-dashboard` |
+| `netobs.json` | `netobs-overview` | `netobs-dashboard` |
+| `gpuobs.json` | `gpuobs-overview` | `gpuobs-dashboard` |
+| `correlation.json` | `correlation-overview` | `correlation-dashboard` |
+| `gpu-network-correlation.json` | `gpu-network-correlation` | `gpu-network-correlation-dashboard` |
+| `injector.json` | `workload-injector` | `injector-dashboard` |
+| `rca.json` | `rca-summarizer` | `rca-dashboard` |
+| `pod-drilldown.json` | `pod-drilldown` | `pod-drilldown-dashboard` |
 
 ## 메트릭 카테고리별 본질 라벨
 
@@ -69,7 +84,7 @@ sum by(node, src_namespace, src_pod, gpu_uuid) (
 histogram_quantile(0.99, rate(gpuobs_nvml_call_duration_seconds_bucket[5m]))
 
 # 후
-histogram_quantile(0.99, sum by(le, call) (
+histogram_quantile(0.99, sum by(le, node, call) (
   rate(gpuobs_nvml_call_duration_seconds_bucket[5m])
 ))
 ```

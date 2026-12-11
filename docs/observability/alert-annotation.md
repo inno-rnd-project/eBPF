@@ -1,6 +1,6 @@
-# alert annotation 운영자 가이드
+# alert annotation 운영 가이드
 
-이슈 #90의 dashboard alert annotation 표시에 대한 운영자 가이드다. 7 dashboard의 시계열 패널에 alert 발화 시점을 vertical line으로 자동 표시해 운영자가 spike 시점에서 동시 발화 alert를 즉시 확인 가능하게 한다. 본 가이드는 severity별 iconColor 매핑과 dashboard별 alert scope 필터링 그리고 RCA 진입 흐름의 표준을 정리한다.
+이슈 #90의 dashboard alert annotation 표시에 대한 운영 가이드다. 아래 scope 표의 dashboard 7개는 시계열 패널에 alert 발화 시점을 vertical line으로 자동 표시해 운영자가 spike 시점에서 동시 발화 alert를 즉시 확인할 수 있게 한다. `deploy/dashboards/`의 dashboard는 8개이고, 나머지 하나인 `pod-drilldown`에는 annotation이 없다. 본 가이드는 severity별 iconColor 매핑과 dashboard별 alert scope 필터링 그리고 RCA 진입 흐름의 표준을 정리한다.
 
 ## 사용 시나리오
 
@@ -21,7 +21,7 @@
 
 ## dashboard별 alert scope 필터링
 
-같은 alert가 7 dashboard에 동시 vertical line으로 표시되면 운영자의 시각 피로가 누적되므로 `component` 라벨 기반 필터로 dashboard마다 자기 도메인 alert만 표시한다.
+같은 alert가 dashboard 7개에 동시 vertical line으로 표시되면 운영자의 시각 피로가 누적되므로 `component` 라벨 기반 필터로 dashboard마다 자기 도메인 alert만 표시한다.
 
 | dashboard | component 필터 | 의도 |
 |---|---|---|
@@ -32,10 +32,11 @@
 | `gpu-network-correlation` | `component=~"netobs\|gpuobs\|netobs-capacity\|gpuobs-capacity\|netobs-anomaly\|gpuobs-anomaly"` | 두 도메인 cross-scope alert와 양 도메인의 anomaly spike 표시 |
 | `workload-injector` | `component="injector"` | 부하 주입 도메인 alert만 표시 |
 | `rca-summarizer` | 없음 (전체) | alert-driven summary의 RCA 진입점이라 전체 alert 시간선 표시 |
+| `pod-drilldown` | annotation 없음 | 단일 pod 기준 통합 뷰 (#178). `annotations.list`가 없어 vertical line을 표시하지 않는다 |
 
 ## annotation의 표시 표준
 
-7 dashboard의 annotation은 다음 공통 표준을 따른다.
+dashboard 7개의 annotation은 다음 공통 표준을 따른다.
 
 - `expr`에 `ALERTS{alertstate="firing"}` 명시로 firing 상태만 표시 (pending은 noise 증폭 회피)
 - `tagKeys: "severity,component,alertname"`로 Grafana의 annotation 검색과 필터 일관성 보장

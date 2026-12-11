@@ -121,13 +121,13 @@ kubectl --context <ctx> get --raw \
 curl -s "http://<correlation-exporter>:9830/api/v1/node/<node>" | jq '{health, health_notes}'
 ```
 
-## 마이그레이션: 단일 PrometheusRule에서 도메인별 5 리소스로 전환 (#412)
+## 3.0.8 이하에서 올릴 때: 단일 PrometheusRule에서 도메인별 5개 리소스로 전환
 
-3.0.9부터 gpuobs rule이 단일 `netobs-gpuobs-correlation` 리소스에서 `netobs-gpuobs-{network,idle-cause,device,capacity-anomaly,alerts}` 5 리소스로 분리됐다. kustomize apply는 prune을 하지 않으므로 3.0.8 이하에서 올라오는 클러스터는 구 리소스를 1회 수동 삭제해야 한다. 삭제하지 않으면 동일 record가 구/신 두 그룹에서 중복 평가되어 시리즈와 rule 평가에 혼선이 생긴다. 신규 클러스터는 해당 없다.
+이 절은 3.0.8 이하 버전이 배포된 클러스터를 올릴 때만 필요하다. 신규 클러스터와 3.0.9 이상에서 올리는 클러스터는 건너뛴다. 3.0.9부터 gpuobs rule이 단일 `netobs-gpuobs-correlation` 리소스에서 `netobs-gpuobs-{network,idle-cause,device,capacity-anomaly,alerts}` 5개 리소스로 분리됐다 (#412). kustomize apply는 prune을 하지 않으므로 3.0.8 이하에서 올라오는 클러스터는 구 리소스를 1회 수동 삭제해야 한다. 삭제하지 않으면 동일 record가 구/신 두 그룹에서 중복 평가되어 시리즈와 rule 평가에 혼선이 생긴다.
 
 ```sh
 kubectl -n ebpf-project delete prometheusrule netobs-gpuobs-correlation
-# 구 리소스 부재와 신규 5 리소스 존재 확인 (기대: netobs-gpuobs-* 5개)
+# 구 리소스 부재와 신규 5개 리소스 존재 확인 (기대: netobs-gpuobs-* 5개)
 kubectl -n ebpf-project get prometheusrule
 ```
 

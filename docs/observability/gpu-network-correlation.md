@@ -1,6 +1,6 @@
 # GPU x network cross-correlation 통합 패널
 
-이슈 #86 의 GPU-network cross-correlation 통합 패널에 대한 운영자 가이드 다. 단일 timeseries 패널에 GPU device 시계열 2 종과 network Pod 시계열 2 종 그리고 correlation overlay 1 종을 같은 timeline 에 정렬해 GPU 유휴와 network pressure 의 상관 관계를 시각적으로 비교 가능하게 한다.
+이슈 #86 의 GPU-network cross-correlation 통합 패널에 대한 운영 가이드다. 단일 timeseries 패널에 GPU device 시계열 2종, network Pod 시계열 2종, correlation overlay 1종을 같은 timeline에 정렬해 GPU 유휴와 network pressure의 상관관계를 눈으로 비교할 수 있게 한다.
 
 ## 사용 시나리오
 
@@ -12,9 +12,9 @@
 
 본 패널의 device scope row 는 두 도메인 시계열의 join key 를 엄밀히 매칭하지 않는다. GPU 시계열은 device scope (`node`, `gpu_uuid`) 로 두고 network 시계열은 Pod scope (`node`, `src_namespace`, `src_pod`, `src_pod_uid`) 그대로 유지하므로 두 도메인의 공유 라벨은 `node` 하나라 같은 노드의 같은 timeline 위에 정렬하는 것까지만 보장한다. Pod 단위 정합 분석은 본 dashboard 의 별도 row 인 Pod 단위 multi-domain 분석 (#120) 에서 다룬다.
 
-## Pod 단위 multi-domain 분석 (#120)
+## Pod 단위 multi-domain 분석
 
-PR #104 의 `gpuobs_pod_utilization_percent` 와 기존 podbytes collector 의 `netobs_pod_bytes_total` 이 동일한 4 Pod 라벨 join key (`node`, `src_namespace`, `src_pod`, `src_pod_uid`) 를 공유하므로 두 도메인을 Pod 단위 로 직접 join 가능하다. 본 절은 dashboard 의 Pod scope row 의 panel 3 종 과 신규 recording rule `pod:gpu_network_correlation_score:5m` 의 의미를 정리한다.
+`gpuobs_pod_utilization_percent` (#104)와 podbytes collector의 `netobs_pod_bytes_total`이 동일한 4 Pod 라벨 join key (`node`, `src_namespace`, `src_pod`, `src_pod_uid`)를 공유하므로 두 도메인을 pod 단위로 직접 join할 수 있다 (#120). 본 절은 dashboard 의 Pod scope row 의 panel 3 종 과 신규 recording rule `pod:gpu_network_correlation_score:5m` 의 의미를 정리한다.
 
 ### 신규 recording rule 의 정의
 
@@ -78,16 +78,16 @@ network 도메인은 raw `netobs_pod_bytes_total` 의 `rate([5m]) * 8` 합산과
 
 ## 비목표
 
-- Pod 인스턴스 단위 GPU 부하 분할의 NVML 직접 지원 (RTX 3090 환경 제약. #120 에서 Pod 단위 join score 도입으로 합성 score 흐름은 cover 되었으나 NVML 의 instance scope 직접 노출은 여전히 본 PR 범위 밖)
+- Pod 인스턴스 단위 GPU 부하 분할의 NVML 직접 지원 (RTX 3090 환경 제약. #120 에서 Pod 단위 join score 도입으로 합성 score 흐름은 cover 되었으나 NVML의 instance scope 직접 노출은 지원하지 않는다)
 - 자동 인과 분석 (이슈 본문 비목표 그대로)
 - alerting rule 신규 정의 (별도 이슈로 위임)
 - 다중 victim Pod 동시 비교 (단일 `$src_pod` 선택만 지원)
 - MIG instance 단위 cross-correlation (dev cluster RTX 3090 MIG 미지원으로 인터페이스 수준만 유지)
-- DCGM exporter 통합 (별도 이슈)
+- DCGM exporter 메트릭의 본 패널 표시 (DCGM 통합 자체는 [dcgm-nccl-integration.md](../gpuobs/dcgm-nccl-integration.md)에서 다룬다)
 
-## 실패 진단
+## 문제 해결
 
-- 패널이 비어 있는 경우: recording rule 적용 후 5 분 warmup 이 끝났는지 확인. `kubectl get prometheusrule -n ebpf-project netobs-gpuobs-correlation` 로 rule 존재 확인
+- 패널이 비어 있는 경우: recording rule 적용 후 5분 warmup이 끝났는지 확인한다. 본 패널의 recording rule은 PrometheusRule `netobs-gpuobs-device`의 `netobs-gpuobs.cross-correlation.recording` group에 있으므로 `kubectl get prometheusrule -n ebpf-project netobs-gpuobs-device`로 존재를 확인한다
 - GPU 시계열만 비어 있는 경우: `gpuobs-agent` DaemonSet 의 Pod 상태 확인. `gpuobs_device_utilization_percent` 가 prometheus 에 emit 되는지 확인
 - network 시계열만 비어 있는 경우: 선택한 Pod 가 실제 트래픽을 발생시키는지 확인. `netobs_pod_bytes_total{src_pod="<pod>"}` 의 rate 가 0 보다 큰지 확인
 - correlation overlay 가 비어 있는 경우: `correlation-exporter` 의 detection window 안에서 noisy neighbor 신호가 임계 이상이 아닐 수 있다. idle cluster 에서는 정상 동작이다

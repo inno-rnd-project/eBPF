@@ -1,6 +1,6 @@
 # cluster-node-pod drill-down navigation
 
-이슈 #87의 cluster-node-pod 계층 navigation 통합에 대한 운영자 가이드다. 6 dashboard (`observability-overview`, `netobs-overview`, `gpuobs-overview`, `correlation-overview`, `gpu-network-correlation`, `workload-injector`) 의 패널 단위 link 로 cluster → node → pod 흐름을 단일 click 으로 이동하게 한다. rca-summarizer 는 variable 미보유 라 역방향 진입점으로만 노출한다.
+이슈 #87의 cluster-node-pod 계층 navigation 통합에 대한 운영 가이드다. dashboard 6개(`observability-overview`, `netobs-overview`, `gpuobs-overview`, `correlation-overview`, `gpu-network-correlation`, `workload-injector`) 의 패널 단위 link 로 cluster → node → pod 흐름을 단일 click 으로 이동하게 한다. rca-summarizer는 variable이 없어 역방향 진입점으로만 노출한다. `pod-drilldown` dashboard (#178)는 패널 link가 없고 다른 dashboard에서 오는 link도 없어 본 가이드의 대상이 아니다.
 
 ## 사용 시나리오
 
@@ -30,7 +30,8 @@
 | gpuobs-overview | device (util, mem, temp, power, throttle) | observability-overview, netobs-overview, correlation-overview | `node`, time |
 | gpuobs-overview | per-pod (GPU mem, CUDA kernel, H2D/D2H) | netobs-overview, correlation-overview | `node`, `src_pod`, time |
 | correlation-overview | victim-suspect table | netobs-overview, gpuobs-overview | `src_namespace`/`src_pod`, time |
-| gpu-network-correlation | 단일 패널 | gpuobs-overview, netobs-overview, correlation-overview | `node`, `src_namespace`, `src_pod`, time |
+| gpu-network-correlation | device scope 패널 (GPU x network cross-correlation) | gpuobs-overview, netobs-overview, correlation-overview | `node`, `src_namespace`, `src_pod`, time |
+| gpu-network-correlation | pod scope TopN 표 | netobs-overview | `src_namespace`, `src_pod` (`${__data.fields.*}`, 아래 비목표 절 참고), time |
 | workload-injector | 4 패널 | correlation-overview, observability-overview, netobs-overview | `victim_*` / `src_*` (target에서 매핑), time |
 
 ## variable 매핑 변환 표
@@ -39,20 +40,23 @@ target dashboard 별로 variable 명이 다르므로 link URL 의 query string �
 
 | 출발 variable | 도착 dashboard | 도착 variable |
 |---|---|---|
-| `src_namespace` | netobs-overview, observability-overview, gpuobs-overview, gpu-network-correlation | `src_namespace` (직접) |
-| `src_pod` | 동일 dashboard 군 | `src_pod` (직접) |
+| `src_namespace` | netobs-overview | `src_namespace` (직접) |
+| `src_pod` | netobs-overview, gpuobs-overview | `src_pod` (직접) |
+| `node` (observability-overview) | correlation-overview | `victim_node` |
 | `src_namespace` | correlation-overview | `victim_namespace` |
 | `src_pod` | correlation-overview | `victim_pod` |
 | `target_namespace` (injector) | correlation-overview | `victim_namespace` |
 | `target_pod` (injector) | correlation-overview | `victim_pod` |
-| `target_namespace` (injector) | netobs-overview, observability-overview | `src_namespace` |
-| `target_pod` (injector) | 동일 | `src_pod` |
-| `victim_namespace` (correlation) | netobs-overview, observability-overview, gpuobs-overview | `src_namespace` |
-| `victim_pod` (correlation) | 동일 | `src_pod` |
+| `target_namespace` (injector) | netobs-overview | `src_namespace` |
+| `target_pod` (injector) | netobs-overview, observability-overview | `src_pod` |
+| `victim_namespace` (correlation) | netobs-overview | `src_namespace` |
+| `victim_pod` (correlation) | netobs-overview, gpuobs-overview | `src_pod` |
+
+observability-overview와 gpuobs-overview에는 `src_namespace` variable이 없어 이 두 dashboard로 가는 link는 `src_pod`만 전달한다.
 
 ## URL 표준
 
-모든 drill-down link 의 URL 은 다음 표준을 따른다.
+dashboard 사이를 이동하는 모든 drill-down link 의 URL 은 다음 표준을 따른다. `gpu-network-correlation`의 cause weight 패널에 붙은 운영 가이드 link는 dashboard가 아닌 문서 URL이라 이 표준의 대상이 아니다.
 
 - `${variable:regex}` format spec 으로 multi-select variable 의 regex 인코딩 처리 (예: `var-node=${node:regex}` 가 `var-node=(node-a|node-b)` 인코딩)
 - `${__url_time_range}` macro 부착으로 시간 범위 자동 전파 (`from=...&to=...` 자동 expand)
@@ -80,7 +84,7 @@ URL 로 직접 진입 (link 없이) 하는 케이스 에서는 variable 의 `inc
 
 ## 비목표
 
-- table row 클릭 의 동적 drilldown (`${__data.fields.X}`): Grafana 12.x 의 `panel.links` 에서 row scope 미지원. row 단위 동적 drilldown 이 필요하면 별도 grafana plugin 또는 dashboard 신설로 후속 이슈에 위임
+- table row 클릭 의 동적 drilldown (`${__data.fields.X}`): Grafana 12.x 의 `panel.links` 에서 row scope 미지원. row 단위 동적 drilldown 이 필요하면 별도 grafana plugin 또는 dashboard 신설로 후속 이슈에 위임. `gpu-network-correlation`의 TopN 표는 `panel.links`에 `${__data.fields.namespace}`와 `${__data.fields.pod}`를 넣어 두었으나, 위 제약 때문에 행 값이 채워지지 않을 수 있다. 행 단위 이동을 보장하려면 이 link를 data link(`fieldConfig.defaults.links`)로 옮겨야 한다
 - namespace 단위 dashboard 신설: namespace 와 node 가 직교 차원이라 cluster-node-pod 계층과 별개로 follow-up 이슈로 위임
 - dashboard 자체 신설: 본 이슈는 link variable 통합만 수행하며 신규 dashboard 추가는 본 이슈 범위 밖
 - bookmark / URL 호환성: overview 의 `pod` → `src_pod` rename 은 본 dashboard 가 production 진입 전이라 alias variable 미제공

@@ -19,22 +19,23 @@ cluster 의 이상 신호를 4 단계 (`cluster → node → pod → root cause`
 
 ### 단계 2 — node 좁힘
 
-`Node` variable dropdown 에서 의심 노드 선택 후 `Node drill-down` row 의 4 패널을 본다.
+`Node` variable dropdown 에서 의심 노드 선택 후 `Node drill-down` row 의 다음 패널을 본다.
 
-- `Node cpu_throttle_score (Pod 별)`: 노드의 어느 Pod 가 cpu 압박 받는지
-- `Node memory_pressure_score (Pod 별)`: 동일 패턴의 메모리 압박
+- `Pod cpu_throttle_score (CFS throttle, $node)`: 노드의 어느 pod가 CPU 압박을 받는지
+- `Pod memory_pressure_score (limit 대비, $node)`: 동일 패턴의 메모리 압박
 - `Node GPU utilization (device 별)`: GPU 사용률 시계열. GPU 없는 노드는 N/A
 - `Node drop / retrans rate (drop_category 별)`: 네트워크 drop / 재전송 rate
+- `Node health 4차원 ($node)`: 선택한 노드의 CPU, GPU, memory, network health score 시계열
 
-`Active alerts on node ($node)` 테이블이 해당 노드의 firing alert 를 보여준다. severity 별 색상 분기로 critical / warning / info 우선순위 식별.
+`Active alerts on node ($node)` 테이블이 해당 노드의 firing alert를 보여준다. 색상 구분은 없으므로 각 alert의 `severity` 라벨 값을 읽어 우선순위를 정한다.
 
 ### 단계 3 — pod 좁힘
 
-`Pod` variable dropdown 에서 단계 2 의 의심 Pod 선택 후 `Pod drill-down` row 의 4 패널을 본다.
+`Pod` variable(변수명 `src_pod`) dropdown 에서 단계 2 의 의심 Pod 선택 후 `Pod drill-down` row의 패널 4개를 본다.
 
 - `Stage latency p99`: 본 Pod 의 stage 별 latency p99 시계열
 - `GPU memory used (Pod)`: GPU 사용 시 메모리 점유량. 미사용 Pod 는 N/A
-- `Noisy neighbor Top-N (victim=$pod)`: `correlation_noisy_neighbor_score` 의 dimension 별 suspect 순위. score 0.85 이상 빨강 / 0.7 주황 / 0.5 노랑 임계 색상으로 즉시 식별
+- `Noisy neighbor Top-N (victim=$src_pod)`: `correlation_noisy_neighbor_score` 의 dimension 별 suspect 순위. score 0.85 이상 빨강 / 0.7 주황 / 0.5 노랑 임계 색상으로 즉시 식별
 - `Pod 별 RX/TX 대역폭 (Mbps, $src_pod)` (#130): raw counter `netobs_pod_bytes_total` 의 layer l4 rate를 PromQL 단에서 Mbps 환산한 dual-direction 시계열. egress (TX, blue) 와 ingress (RX, green) 별 분리 표시
 
 #### Pod 별 RX/TX 대역폭 panel 의 활용
@@ -49,7 +50,7 @@ cluster 의 이상 신호를 4 단계 (`cluster → node → pod → root cause`
 
 본 panel의 비목표는 다음과 같다.
 
-- per-flow 5-tuple 분리는 본 panel 외 (`drop-flow` dashboard와 `netobs_flow_bytes_total` 메트릭 참조)
+- per-flow 5-tuple 분리는 본 panel 외 (`netobs_flow_bytes_total` 메트릭 참조)
 - nic layer 의 raw counter 표시는 본 panel 외 (`layer="l4"` 필터 고정으로 cardinality 폐쇄)
 - alert 발화 threshold 도입은 본 panel 외 (별도 follow-up)
 
@@ -62,34 +63,37 @@ cluster 의 이상 신호를 4 단계 (`cluster → node → pod → root cause`
 
 ## alert label → dashboard variable 매핑
 
-운영자가 alert 의 label 로 받은 정보를 dashboard 의 variable 에 어떻게 매핑하는지의 단일 표다.
+운영자가 alert의 label로 받은 정보를 dashboard의 variable에 어떻게 매핑하는지 정리한 표다. 표는 drill-down에 자주 쓰는 alert만 싣는다. 전체 alert 정의는 `deploy/gpuobs/base/prometheus-rule-alerts.yaml`, `deploy/correlation/base/prometheus-rule.yaml`, `deploy/injector/base/prometheus-rule.yaml`에 있다.
 
 | Alert | severity | label 키 | variable |
 |---|---|---|---|
-| `NetObsHighStageLatencyP99` | warning | `node`, `src_namespace`, `src_workload`, `stage` | `$node` (직접), `$pod` (src_workload 로부터 추정) |
+| `NetObsHighStageLatencyP99` | warning | `node`, `src_namespace`, `src_workload`, `stage` | `$node` (직접), `$src_pod` (src_workload 로부터 추정) |
 | `NetObsHighWaitStageTailRatio` | warning | `node`, `stage` | `$node` (직접), stage는 alert label로 확인. 절차는 `docs/netobs/wait-stage-tail-ratio.md` |
 | `NetObsHighDropRate` | warning | `node`, `drop_category`, `src_namespace`, `src_workload` | `$node` (직접), drop_category 는 dashboard panel 의 legend 로 |
 | `NetObsHighRetransmissionRate` | warning | `node`, `src_namespace`, `src_workload` | `$node` (직접) |
-| `GPUObsThrottleActive` | warning | `node`, `gpu_uuid`, `reason` | `$node` (직접), gpu_uuid 는 panel legend |
-| `GPUObsThermalHeadroomLow` | warning | `node`, `gpu_uuid`, `threshold` | `$node` (직접) |
+| `GPUObsThrottleActive` | critical | `node`, `gpu_uuid`, `reason` | `$node` (직접), gpu_uuid 는 panel legend |
+| `GPUObsThermalHeadroomLow` | critical | `node`, `gpu_uuid`, `threshold` | `$node` (직접) |
 | `GPUObsPowerHeadroomLow` | warning | `node`, `gpu_uuid` | `$node` (직접) |
 | `GPUIdleWithPCIeSaturation` | warning | `node` | `$node` (직접) |
-| `GPUIdleWithNetworkPressure` | warning | `node` | `$node` (직접) |
-| `GPUIdleWithCPUThrottle` | warning | `node`, `src_namespace`, `src_pod` | `$node`, `$pod` 둘 다 직접 |
-| `GPUIdleWithMemoryPressure` | warning | `node`, `src_namespace`, `src_pod` | `$node`, `$pod` 둘 다 직접 |
-| `GPUIdleWithHostComputeStall` | warning | `node`, `src_namespace`, `src_pod` | `$node`, `$pod` 둘 다 직접 |
-| `CorrelationStrongNoisyNeighbor` | warning | `victim_namespace`, `victim_pod`, `suspect_namespace`, `suspect_pod`, `resource_dimension` | `$pod` = `victim_pod`, suspect 는 Pod drill-down 의 Top-N 테이블에서 식별 |
+| `GPUIdleWithNetworkPressure` | warning | `node`, `src_namespace`, `src_pod` | `$node`, `$src_pod` 둘 다 직접 |
+| `GPUIdleWithCPUThrottle` | warning | `node`, `src_namespace`, `src_pod` | `$node`, `$src_pod` 둘 다 직접 |
+| `GPUIdleWithMemoryPressure` | warning | `node`, `src_namespace`, `src_pod` | `$node`, `$src_pod` 둘 다 직접 |
+| `GPUIdleWithHostComputeStall` | critical | `node`, `src_namespace`, `src_pod` | `$node`, `$src_pod` 둘 다 직접 |
+| `GPUIdleWithDCGMPCIeReplay` | warning | `node` | `$node` (직접) |
+| `GPUIdleWithNCCLCollectiveStall` | warning | `node` | `$node` (직접) |
+| `GPUIdleWithThermal` | warning | `node` | `$node` (직접) |
+| `CorrelationStrongNoisyNeighbor` | warning | `victim_namespace`, `victim_pod`, `suspect_namespace`, `suspect_pod`, `resource_dimension` | `$src_pod` = `victim_pod`, suspect 는 Pod drill-down 의 Top-N 테이블에서 식별 |
 | `CorrelationExporterStalled` | warning | n/a (인프라 alert) | dashboard 가 아닌 `kubectl logs` 로 직접 진단 |
 | `CorrelationExporterReconcileErrors` | warning | n/a (인프라 alert) | 동일 |
-| `InjectorActive` | info | `target_namespace`, `target_pod`, `target_node`, `kind` | `$node` = `target_node`, `$pod` = `target_pod` |
-| `BlastRadiusHigh` | warning | `target_pod`, `kind`, `victim_pod`, `victim_namespace` | `$pod` = `victim_pod`, suspect 는 `target_pod` |
-| `InjectorStuck` | critical | `target_namespace`, `target_pod`, `kind` | `$pod` = `target_pod` |
+| `InjectorActive` | info | `target_namespace`, `target_pod`, `target_node`, `kind` | `$node` = `target_node`, `$src_pod` = `target_pod` |
+| `BlastRadiusHigh` | warning | `target_pod`, `kind`, `victim_pod`, `victim_namespace` | `$src_pod` = `victim_pod`, suspect 는 `target_pod` |
+| `InjectorStuck` | critical | `target_namespace`, `target_pod`, `kind` | `$src_pod` = `target_pod` |
 
 ## 시나리오별 진입점 row
 
 dashboard 하단에 운영 시나리오별 collapsed row를 두어 운영자가 4 단계 워크플로 외에 시나리오 단위로도 진단을 시작할 수 있다. collapsed 상태로 시작하므로 row 헤더를 클릭해 펼친 뒤 사용한다.
 
-- **GPU idle 진단 진입점** (id 800): `pod:gpu_idle_cause_weight:5m` 의 5 cause weight stacked bar와 `cluster:gpu_idle_dominant_cause:5m` dominant cause indicator로 구성된다. dominant cause를 식별한 뒤 row의 `correlation-overview` drill-down link로 이동해 noisy neighbor 페어를 확정한다
+- **GPU idle 진단 진입점** (id 800): `pod:gpu_idle_cause_weight:5m`의 cause별 평균 weight 시계열과 `cluster:gpu_idle_dominant_cause:5m` dominant cause indicator로 구성된다. cause 목록은 [gpu-idle-dominant-cause.md](gpu-idle-dominant-cause.md)에 있다. dominant cause를 식별한 뒤 row의 `correlation-overview` drill-down link로 이동해 noisy neighbor 페어를 확정한다
 - **Drop spike 추적 진입점** (id 810): `netobs_drop_burst:rate1m` 의 5-tuple별 burst rate 시계열과 node와 drop_category별 drop rate 분포로 구성된다. burst를 일으키는 connection을 식별한 뒤 row의 `netobs-overview` drill-down link로 이동해 drop reason과 kernel stack을 확정한다
 - **Capacity 계획 진입점**: 별도 신규 row 없이 기존 `Capacity trends` row (id 600) 와 `Resource anomaly spike` row (id 700) 를 진입점으로 활용한다. 4주 heatmap의 시간대 패턴과 z-score 추세 이탈로 capacity 선행 신호를 본다
 
@@ -99,10 +103,10 @@ dashboard 하단에 운영 시나리오별 collapsed row를 두어 운영자가 
 
 dashboard 의 모든 timeline 패널에 `ALERTS{alertstate="firing"}` 가 annotation 으로 표시된다. 시점이 health score 의 anomaly 와 일치하면 그 alert 가 변동 원인일 가능성이 높다. annotation 클릭 시 tag 라벨 (`severity`, `component`, `alertname`) 이 노출되어 단계 2 의 variable 선택을 즉시 결정 가능하다.
 
-## 트러블슈팅
+## 문제 해결
 
 - **single-stat 이 N/A 로 보임**: `cluster:gpu_health_score:5m` 등 recording rule 의 base series 부재. GPU 미설치 cluster 또는 traffic 없는 dev cluster 에서 정상 동작. promtool 검증과 별개로 Prometheus 에서 base 메트릭이 emit 되는지 직접 query 로 확인
-- **node variable 이 비어 있음**: `node:gpu_util_p95:5m` recording rule 이 산출하지 않는 환경. 대안으로 variable query 를 `label_values(up{job=~".*agent.*"}, node)` 으로 임시 교체 가능
+- **node variable 이 비어 있음**: variable query는 `label_values(up{job=~".*agent.*"}, node)`다. 비어 있으면 netobs-agent와 gpuobs-agent의 scrape target이 Prometheus에 등록됐는지 확인한다
 - **pod variable 이 비어 있음**: 선택한 node 에 `netobs_pod_stage_latency_labeled_seconds_count` 메트릭이 없음. POD_METRICS_ENABLED 환경 변수가 false 면 발생
 - **annotation 이 표시 안 됨**: cluster 에 firing alert 가 없을 때 정상. `kubectl exec` 로 prometheus 에 직접 query 하면 빈 결과 확인 가능
 

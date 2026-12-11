@@ -6,6 +6,7 @@
 
 - dev cluster에 `deploy/dashboards/`가 `kubectl apply -k`로 배포된 상태
 - 7 dashboard ConfigMap이 `ebpf-project` namespace에 존재 (`overview-dashboard`, `netobs-dashboard`, `gpuobs-dashboard`, `correlation-dashboard`, `gpu-network-correlation-dashboard`, `injector-dashboard`, `rca-dashboard`)
+- `deploy/dashboards/`의 8번째 ConfigMap인 `pod-drilldown-dashboard`는 annotation이 없어 검증 대상이 아니다
 
 ## 시나리오 개요
 
