@@ -2,52 +2,54 @@
 
 ## 배경
 
-기존 `netobs_drop_events_flow_total`은 drop된 flow의 5-tuple만 노출한다. 정상 flow의 RX/TX 대역폭은 `netobs_pod_bytes_total{cgroup_id, direction, layer}`로 Pod 단위 합계만 노출되며 connection 단위 추적이 부재하다. 본 PR은 #85의 5-tuple 단위 정상 flow 추적 layer를 도입해 Pod 간 네트워크 흐름의 connection-level 가시성을 확보한다.
+기존 `netobs_drop_events_flow_total`은 drop된 flow의 5-tuple만 노출한다. 정상 flow의 RX/TX 대역폭은 `netobs_pod_bytes_total{direction, layer, node, src_namespace, src_pod, src_pod_uid}`로 pod 단위 합계만 노출되어 connection 단위로는 추적할 수 없다. 5-tuple 단위 정상 flow 추적(#85)은 pod 간 네트워크 흐름을 connection 단위로 보여 준다. IPv4와 IPv6, TCP와 UDP를 모두 다룬다(#103).
 
 ## 4 stage 개요
 
 | stage | 위치 | 책임 |
 |---|---|---|
-| BPF flow_bytes map | `bpf/netlat.bpf.c` | LRU_HASH 1024 cap의 5-tuple → bytes 누적 |
-| inc_flow_bytes hook | `bpf/netlat.bpf.c` | `tcp_sendmsg_ret` egress와 `tcp_cleanup_rbuf` ingress의 5-tuple 누적 |
+| BPF flow_bytes map | `bpf/netlat.bpf.c` | LRU_HASH(max_entries 131072)에 5-tuple → bytes 누적 |
+| inc_flow_bytes hook | `bpf/netlat.bpf.c` | TCP는 `tcp_sendmsg` kretprobe(egress)와 `tcp_cleanup_rbuf`(ingress), UDP는 `udp_sendmsg`·`udpv6_sendmsg`(egress)와 `udp_recvmsg`·`udpv6_recvmsg` kretprobe(ingress)에서 5-tuple 누적 |
 | userspace collector | `internal/netobs/flow/` | scrape 시점 BPF map iterate와 `netobs_flow_bytes_total` emit |
-| cardinality 가드 | `internal/netobs/metrics/flowguard.go` | namespace allow-list + LRU sampling으로 series 폭주 차단 |
+| cardinality 가드 | `internal/netobs/metrics/flowguard.go` | namespace allow-list와 scrape당 emit budget으로 series 폭주 차단 |
 
 ## BPF struct 확장
 
-`bpf/common.h`에 신규 `netobs_flow_key` struct를 추가한다. 5-tuple (saddr, daddr, sport, dport, protocol) 과 direction을 key에 포함해 동일 connection의 egress와 ingress가 별도 entry로 누적된다. 8-byte align trailing padding 회피를 위해 #82와 #83의 명시 pad 패턴을 동일 적용한다. `netobs_flow_value`는 bytes 누적 1 필드만 둔다.
+`bpf/common.h`의 `netobs_flow_key` struct가 map의 key다. 5-tuple(saddr, daddr, sport, dport, protocol), direction, family, cgroup_id를 key에 포함해 같은 connection의 egress와 ingress가 별도 entry로 누적된다. saddr와 daddr는 16 byte 슬롯이고 IPv4는 앞 4 byte만 쓴다. 8-byte align trailing padding에 의존하지 않도록 pad 필드를 명시했다. `netobs_flow_value`에는 bytes 누적 필드 하나만 있다.
 
 ## BPF map 선택
 
-`BPF_MAP_TYPE_LRU_HASH` (max_entries=1024) 를 채택한다. `pod_bytes`의 LRU_PERCPU_HASH와 분리해 per-CPU × 1024 entry의 memory footprint 부담을 회피한다. race 안전성은 helper 내부의 `__sync_fetch_and_add`로 확보한다.
+`BPF_MAP_TYPE_LRU_HASH`(max_entries=131072)를 쓴다. 처음에는 1024였으나 노드의 모든 flow가 슬롯을 두고 경쟁해 활성 flow가 밀려나는 것이 실측되어 32768(#351), 131072(#403)로 올렸다. `pod_bytes`의 LRU_PERCPU_HASH와 달리 per-CPU 복제가 없어 memory footprint가 작다. race 안전성은 `inc_flow_bytes` 안의 `__sync_fetch_and_add`로 확보한다.
 
 ## hook 누적
 
-`tcp_sendmsg_ret`의 ret > 0 분기와 `tcp_cleanup_rbuf`의 copied > 0 분기에서 `inc_flow_bytes`를 호출한다. 두 helper는 IPv4 한정 (`sk_family == NETOBS_AF_INET`) 가드와 cgroup_id 0 skip 가드를 둬 host 작업과 비-IPv4 flow를 자동 제외한다.
+TCP는 `tcp_sendmsg` kretprobe의 ret > 0 분기와 `tcp_cleanup_rbuf`의 copied > 0 분기에서 `inc_flow_bytes`를 호출한다. UDP는 `handle_udp_msg`와 recvmsg kretprobe에서 호출하며 범위는 [IPv6와 UDP 트래픽 추적 운영 가이드](protocol-coverage.md)에 있다. `inc_flow_bytes`는 cgroup_id가 0이거나 family가 IPv4·IPv6가 아닌 소켓을 건너뛰어 host 작업과 비-IP flow를 제외한다. IPv6 link-local, multicast, loopback 주소도 건너뛴다.
 
 ## userspace collector
 
-`internal/netobs/flow/collector.go` 신규 패키지에 `flow.Collector`를 둔다. `internal/netobs/podbytes/Collector`와 동일 패턴 (`atomic.Pointer` 기반 SetMap, BPF map iterate, throttled error log) 으로 구현한다. scrape 시점에 BPF map의 모든 entry를 iterate하고 FlowGuard.Admit 통과 entry만 `netobs_flow_bytes_total`로 emit한다.
+`internal/netobs/flow/collector.go`의 `flow.Collector`가 담당한다. `internal/netobs/podbytes`의 `Collector`와 같은 방식(`atomic.Pointer` 기반 SetMap, BPF map iterate, throttled error log)이다. scrape 시점에 BPF map의 모든 entry를 iterate하고 `FlowGuard.Admit`을 통과한 entry만 `netobs_flow_bytes_total`로 emit한다.
 
-### 신규 메트릭
+### 메트릭 카탈로그
 
+```text
+netobs_flow_bytes_total{node, src_namespace, src_workload, src_pod, src_pod_uid, src_ip, src_port, dst_namespace, dst_pod_uid, dst_ip, dst_port, protocol, direction, ip_version}
 ```
-netobs_flow_bytes_total{node, src_namespace, src_workload, src_pod, src_pod_uid, src_ip, src_port, dst_namespace, dst_pod_uid, dst_ip, dst_port, protocol, direction}
-```
 
-이슈 본문의 8 라벨에 `src_pod_uid`, `src_workload`, `node` 3 라벨을 추가해 기존 pod-level 메트릭과 라벨 셋 정합을 유지한다. dst 측은 `dst_namespace`와 `dst_pod_uid`를 `dstClassifier` 패턴으로 선택 노출한다.
+`protocol` 값은 `TCP`, `UDP`, `unknown`이고 `ip_version` 값은 `4` 또는 `6`이다. `dst_namespace`와 `dst_pod_uid`는 다른 pod 메트릭과 같은 `dstClassifier` 정책(`POD_FLOW_DST_ENABLED`, `POD_FLOW_DST_UID_ALLOW_NAMESPACES`)을 따른다. `POD_FLOW_DST_ENABLED`가 꺼져 있으면 두 라벨 모두 빈 문자열이다. 켜져 있으면 `dst_namespace`는 항상 채워지고(외부 IP는 `_external`, 해석 실패는 `_unresolved`), `dst_pod_uid`는 대상 pod의 namespace가 `POD_FLOW_DST_UID_ALLOW_NAMESPACES`에 있을 때만 채워진다.
 
-## cardinality 가드
+## 카디널리티 분석
 
-`internal/netobs/metrics/flowguard.go` 신설로 `FlowGuard` struct를 도입한다. `DropFlowGuard` 패턴 (namespace allow-list + LRU sampling) 을 차용하나 정상 flow와 drop flow의 admit 결과가 독립이라 별도 max_active로 cap한다.
+`internal/netobs/metrics/flowguard.go`의 `FlowGuard`가 emit 대상을 제한한다. 정상 flow와 drop flow의 admit 결과가 독립이라 `DropFlowGuard`와 별도의 상한을 둔다.
 
 ### opt-in 정책
 
-`NETOBS_FLOW_ALLOW_NAMESPACES` env가 비어 있으면 `flow.Collector`가 BPF map iterate 자체를 skip한다. BPF map의 LRU eviction 외에 userspace의 scrape 비용이 0으로 유지된다. `NETOBS_FLOW_MAX_ACTIVE` env로 LRU cap을 override 가능 (default 1024).
+`NETOBS_FLOW_ALLOW_NAMESPACES` env가 비어 있으면 `flow.Collector`가 BPF map iterate를 건너뛰어 userspace의 scrape 비용이 0으로 유지된다. 코드 기본값은 빈 값이고, `deploy/netobs/base/daemonset.yaml`은 `ebpf-project,ebpf-stress,correlation-stress,default`로 설정한다(#193).
+
+`NETOBS_FLOW_MAX_ACTIVE`(기본 1024)는 한 scrape에서 emit하는 `(5-tuple, direction)` 키 수의 상한이다(#403). 이전 scrape에만 있던 키는 새 flow에 자리를 내주고, 한 scrape 안에서 상한을 넘는 flow는 거부되어 `netobs_flow_guard_rejected_total{guard="flow"}`가 증가한다. `NETOBS_FLOW_SRC_PORT_MODE`(`full` 기본, `none`, `fold`)로 `src_port` 라벨을 접어 series 수를 줄일 수 있다.
 
 ## self-health 연계
 
-`internal/netobs/selfhealth/refresher.go`의 `netobs_bpf_map_utilization_ratio`에 `map="flow_bytes"` 라벨을 추가해 1024 LRU cap의 포화 신호를 노출한다.
+`internal/netobs/selfhealth/refresher.go`가 `netobs_bpf_map_utilization_ratio{map="flow_bytes"}`로 map 점유율을 노출한다. `flow_bytes`는 entry가 만료되지 않는 누적 map이라 점유율이 1.0 근처에 머무는 것이 정상이고 `NetObsBpfMapUtilizationHigh` alert 대상에서 빠져 있다(#416). 활성 flow가 LRU에 밀려나 counter가 0부터 다시 쌓이는 실제 피해는 `netobs_flow_counter_resets_total`과 `NetObsFlowCounterResets` alert로 본다.
 
 ## src / dst 라벨의 sender convention
 
@@ -65,41 +67,43 @@ FlowGuard의 namespace 가드는 swap과 무관하게 본 노드의 local Pod na
 - Pod A의 agent: `(cgroup_A, egress)` 와 `(cgroup_A, ingress)` 두 entry
 - Pod B의 agent: `(cgroup_B, egress)` 와 `(cgroup_B, ingress)` 두 entry
 
-cgroup_id가 노드별로 다르므로 BPF 측에서는 자동으로 별개 entry로 분리되나 sender convention 적용 후 같은 connection의 동일 방향 시리즈가 양 agent에서 동일 라벨 셋으로 보고된다 (예: A의 egress = B의 ingress, label 동일). 운영자가 cluster-wide 합산 시 직접 중복 계산되므로 한 방향만 채택해 중복 회피한다.
+cgroup_id가 노드별로 다르므로 BPF 측에서는 자동으로 별개 entry로 분리된다. sender convention 덕분에 A의 egress와 B의 ingress는 src와 dst 5-tuple이 같다. 다만 `direction`과 `node` 라벨이 달라 별개 시리즈이므로, cluster 전체를 합산하면 같은 바이트가 두 번 세어진다. 한 방향만 골라 중복을 피한다.
 
-```
+```promql
 sum by(...) (netobs_flow_bytes_total{direction="egress"})
 ```
 
-본 한 방향 합산이 cluster의 모든 TCP 송신 바이트 (= 수신 바이트) 와 같다.
+양 종단이 모두 allow-list namespace의 pod이면 이 한 방향 합산이 그 구간의 송신 바이트(= 수신 바이트)와 같다.
 
 ## sanity check
 
-운영자는 다음 식으로 누락 신호를 검증한다. egress와 ingress 각각을 local Pod 기준으로 비교한다.
+운영자는 egress를 local pod 기준으로 pod 단위 메트릭과 비교해 누락을 확인한다. 아래 두 값이 ±5% 안에서 일치해야 한다.
 
-- egress: `sum by(src_pod_uid) (netobs_flow_bytes_total{direction="egress"})` 가 `netobs_pod_bytes_total{layer="l4", direction="egress"}` 와 ±5% 오차 범위에서 일치해야 한다
-- ingress: `sum by(dst_pod_uid) (netobs_flow_bytes_total{direction="ingress"})` 가 `netobs_pod_bytes_total{layer="l4", direction="ingress"}` 와 ±5% 오차 범위에서 일치해야 한다
-
-```
-sum by(src_namespace, src_pod) (netobs_flow_bytes_total)
-≈ sum by(src_namespace, src_pod) (netobs_pod_bytes_total{layer="l4"})
+```promql
+sum by(src_pod_uid) (netobs_flow_bytes_total{direction="egress"})
+sum by(src_pod_uid) (netobs_pod_bytes_total{layer="l4", direction="egress"})
 ```
 
-차이가 5% 초과로 벌어지면 BPF LRU eviction이 빈번해 flow 일부가 누락된 신호다. `netobs_bpf_map_utilization_ratio{map="flow_bytes"}`도 0.9 이상으로 동반 상승할 것이다.
+ingress는 local pod가 `dst_*` 쪽이므로 `dst_pod_uid`로 묶어 `netobs_pod_bytes_total{layer="l4", direction="ingress"}`와 비교한다. `dst_pod_uid`는 `POD_FLOW_DST_UID_ALLOW_NAMESPACES`에 등록한 namespace에서만 채워지므로, 등록하지 않았다면 이 비교는 할 수 없다.
+
+차이가 5%를 넘으면 다음 세 가지를 확인한다.
+
+- `netobs_flow_guard_rejected_total{guard="flow"}` 증가: emit budget(`NETOBS_FLOW_MAX_ACTIVE`)을 넘어 일부 flow가 emit되지 않았다
+- `netobs_flow_counter_resets_total` 증가: 활성 flow가 BPF map에서 LRU evict되어 counter가 0부터 다시 쌓였다
+- unconnected UDP 수신: pod 볼륨에는 들어가지만 flow로는 emit되지 않는다
 
 ## 비목표
 
-- UDP / SCTP 등 non-TCP protocol은 본 PR 범위 밖
-- IPv6 flow tracking은 본 PR 범위 밖 (`NETOBS_AF_INET` 가드와 정합)
-- flow lifetime (connection start / end timestamp) 는 본 PR 범위 밖
-- dashboard 패널은 #87의 cluster-node-pod drill-down 범위로 위임
-- rca-summarizer의 `/snapshot` endpoint에 flow 노출은 RCA 측 follow-up
+- SCTP 등 TCP와 UDP 외의 protocol은 다루지 않는다
+- unconnected UDP 수신의 5-tuple은 다루지 않는다(볼륨만 `netobs_pod_bytes_total`에 계상)
+- flow lifetime(connection 시작·종료 시각)은 다루지 않는다
+- rca-summarizer는 flow를 노출하지 않는다
 
-## 회귀 검증
+## 검증
 
-dev cluster의 `observability-test` namespace의 client → server 자연 트래픽을 활용한다. `NETOBS_FLOW_ALLOW_NAMESPACES=observability-test` env 주입 후 다음 두 조건의 회귀 가드를 둔다.
+`test/perf/flow-tracking/verify.sh`가 회귀 가드다. `observability-test` namespace와 그 안의 `client`, `server` 워크로드는 이 저장소에 매니페스트가 없으므로 실행 전에 따로 준비해야 한다. netobs-agent의 `NETOBS_FLOW_ALLOW_NAMESPACES`에 `observability-test`가 들어 있어야 하며, 스크립트는 다음 두 조건을 확인한다.
 
 - `count(netobs_flow_bytes_total{src_namespace="observability-test"}) >= 2` (egress + ingress 최소 2 entry)
-- `sum(netobs_flow_bytes_total{src_workload="client"}) > 0` (Deployment hash 가 변동 하는 src_pod 대신 안정적인 src_workload 라벨 사용)
+- `sum(netobs_flow_bytes_total{src_namespace="observability-test",src_workload="client"}) > 0` (Deployment hash가 바뀌는 `src_pod` 대신 안정적인 `src_workload` 라벨 사용)
 
-가드 통과 직후 임시 env 제거로 dev cluster 환경을 PR 시작 전 상태로 복구한다.
+검증하려고 env를 바꿨다면 끝난 뒤 원래 값으로 되돌린다. `kubectl set env`는 목록 전체를 덮어쓰므로 기존 namespace를 함께 적는다.

@@ -1,11 +1,12 @@
 # drop-stack e2e 검증 시나리오
 
-이슈 #83 의 drop event kernel stack trace capture 가 dev cluster 에서 정상 emit 되는지 회귀 가드 한다. `test/perf/rca-e2e` 와 동일 패턴으로 dev cluster 전용이며 prod 에서는 실행 하지 않는다.
+drop event kernel stack trace capture(#83)가 dev cluster에서 정상 emit되는지 회귀 가드한다. `test/perf/rca-e2e`와 같이 dev cluster 전용이며 prod에서는 실행하지 않는다. 기능 설명은 [drop event kernel stack trace capture](../../../docs/netobs/drop-stack-capture.md)에 있다.
 
 ## 사전 조건
 
-- dev cluster 의 `netobs-agent` DaemonSet 가 #83 PR 의 이미지로 업데이트 되어 있음
-- `netobs-agent` 컨테이너의 env `NETOBS_DROP_STACK_ALLOW_NAMESPACES` 가 트리거 namespace (기본 `observability-test`) 를 포함 함. 미설정 시 stack 메트릭 emit 자체가 skip 되어 본 시나리오가 timeout 으로 떨어진다
+- dev cluster의 `netobs-agent` DaemonSet이 drop stack capture(#83)가 들어간 이미지로 배포되어 있음
+- trigger namespace(기본 `observability-test`)가 cluster에 있음. 이 namespace는 저장소에 매니페스트가 없고 스크립트도 만들지 않으므로 미리 만들거나 `DROP_STACK_NAMESPACE`로 기존 namespace를 지정한다
+- `netobs-agent` 컨테이너의 env `NETOBS_DROP_STACK_ALLOW_NAMESPACES`가 trigger namespace를 포함함. 기본 매니페스트에는 이 env가 없다. 설정하지 않으면 stack 메트릭을 emit하지 않아 이 시나리오가 timeout으로 끝난다
 - `kube-prometheus-stack-prometheus` Service 가 monitoring namespace 에 ready 상태
 - 본 스크립트 실행 호스트가 dev cluster 의 Service CIDR 에 routable
 
@@ -24,7 +25,7 @@
 ./verify.sh
 ```
 
-본 스크립트 는 trigger 적용 후 최대 300 초 (15 초 간격 polling) 안 에 `netobs_drop_stack_total` 시리즈가 1 개 이상 노출 되는지 확인 한다. 임계값 은 `DROP_STACK_TIMEOUT` env 로 override 가능 하다. 마지막에 는 메모리 규칙 에 따라 두 trigger manifest 와 임시 CNP 를 모두 정리 한다.
+스크립트는 trigger를 적용한 뒤 최대 300초(15초 간격 polling) 안에 `netobs_drop_stack_total` 시리즈가 1개 이상 노출되는지 확인한다. 대기 시간은 `DROP_STACK_TIMEOUT` env로 바꿀 수 있다. 끝날 때는 성공과 실패에 관계없이 두 trigger manifest와 임시 CNP를 모두 삭제한다.
 
 ## 종료 코드
 
